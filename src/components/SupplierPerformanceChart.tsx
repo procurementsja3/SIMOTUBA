@@ -1080,24 +1080,19 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                         <div
                           className={`relative z-10 w-4/5 rounded-t transition-all duration-500 group-hover:brightness-105 shadow-xs ${
                             item.isActiveThisWeek
-                              ? 'bg-gradient-to-t from-amber-600 to-amber-500 border-t-2 border-emerald-300'
+                              ? 'bg-gradient-to-t from-amber-600 to-amber-500 border-t-2 border-amber-300'
                               : isAchieved
                                 ? 'bg-gradient-to-t from-amber-600 to-amber-500'
                                 : 'bg-gradient-to-t from-amber-700 to-amber-600'
                           }`}
                           style={{ height: `${Math.min(100, Math.max(8, actualHeightPct))}%` }}
                         >
+                          {/* Live pulsing dot for active supplier this week */}
                           {item.isActiveThisWeek && (
-                            <>
-                              <span
-                                className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"
-                                title="Aktif pengiriman minggu ini"
-                              />
-                              <span
-                                className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
-                                title="Aktif pengiriman minggu ini"
-                              />
-                            </>
+                            <span
+                              className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-emerald-300 animate-ping"
+                              title="Aktif pengiriman minggu ini"
+                            />
                           )}
                         </div>
                       )}

@@ -2334,6 +2334,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       <CoalReceivingHistoricalSection
         transactions={transactions}
         purchaseOrders={purchaseOrders}
+        schedules={schedules}
         onNavigate={onNavigate}
       />
 

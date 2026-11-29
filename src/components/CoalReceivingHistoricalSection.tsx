@@ -12,10 +12,12 @@ import {
   Layers,
   ChevronDown,
   PlusCircle,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Building2
 } from 'lucide-react';
-import { CoalTransaction, PurchaseOrder, ActiveTab } from '../types/coal';
+import { ArrivalSchedule, CoalTransaction, PurchaseOrder, ActiveTab } from '../types/coal';
 import { downloadCsvFile } from '../utils/csvUtils';
+import { normalizeSupplierName } from '../utils/supplierUtils';
 
 export type HistoricalPeriodType = 'MINGGUAN' | 'BULANAN' | 'TAHUNAN';
 
@@ -38,9 +40,23 @@ interface HistoricalGroup {
   isCurrent?: boolean;
 }
 
+interface VendorRitaseBreakdown {
+  vendorName: string;
+  totalReceivedRits: number;
+  completedRits: number;
+  inProcessRits: number;
+  totalScheduledRits: number;
+  awaitingArrivalRits: number;
+  onProgressTotalRits: number;
+  nettoTons: number;
+  avgTonsPerRit: number;
+  poNumbers: string[];
+}
+
 interface CoalReceivingHistoricalSectionProps {
   transactions: CoalTransaction[];
   purchaseOrders: PurchaseOrder[];
+  schedules?: ArrivalSchedule[];
   onNavigate?: (tab: ActiveTab, filterId?: string) => void;
 }
 
@@ -98,18 +114,21 @@ const getTransactionNettoTon = (tx: CoalTransaction): number => {
 export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSectionProps> = ({
   transactions,
   purchaseOrders,
+  schedules = [],
   onNavigate,
 }) => {
   // Period dropdown list state: Mingguan, Bulanan, Tahunan
   const [periodType, setPeriodType] = useState<HistoricalPeriodType>('MINGGUAN');
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState<string>('ALL');
+  const [isRitasePopupOpen, setIsRitasePopupOpen] = useState<boolean>(false);
 
   // Available distinct suppliers from real transactions
   const availableSuppliers = useMemo(() => {
     const set = new Set<string>();
     transactions.forEach((tx) => {
-      if (tx.supplierName && tx.supplierName.trim()) {
-        set.add(tx.supplierName.trim());
+      const normalized = normalizeSupplierName(tx.supplierName);
+      if (normalized) {
+        set.add(normalized);
       }
     });
     return Array.from(set);
@@ -118,7 +137,9 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
   // Filter transactions by supplier if selected
   const filteredTransactions = useMemo(() => {
     if (selectedSupplierFilter === 'ALL') return transactions;
-    return transactions.filter((tx) => tx.supplierName === selectedSupplierFilter);
+    return transactions.filter(
+      (tx) => normalizeSupplierName(tx.supplierName) === selectedSupplierFilter
+    );
   }, [transactions, selectedSupplierFilter]);
 
   // Aggregate ONLY real created transactions into period groups
@@ -367,6 +388,137 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
     };
   }, [historicalData, filteredTransactions, purchaseOrders]);
 
+  // Breakdown ritase & pengiriman on-progress per vendor untuk pop-up hover kartu Total Ritase Armada
+  const vendorRitaseBreakdown: VendorRitaseBreakdown[] = useMemo(() => {
+    const poById = new Map<string, PurchaseOrder>();
+    const poByNumber = new Map<string, PurchaseOrder>();
+    purchaseOrders.forEach((po) => {
+      poById.set(po.id, po);
+      if (po.poNumber) {
+        poByNumber.set(po.poNumber.trim().toUpperCase(), po);
+      }
+    });
+
+    const vendorMap = new Map<
+      string,
+      {
+        vendorName: string;
+        txs: CoalTransaction[];
+        activeSchedules: ArrivalSchedule[];
+        poNumbers: Set<string>;
+      }
+    >();
+
+    const getOrCreate = (rawName: string) => {
+      const normalized = normalizeSupplierName(rawName) || 'Tidak Disebutkan';
+      const key = normalized.toUpperCase();
+      if (!vendorMap.has(key)) {
+        vendorMap.set(key, {
+          vendorName: normalized,
+          txs: [],
+          activeSchedules: [],
+          poNumbers: new Set<string>(),
+        });
+      }
+      return vendorMap.get(key)!;
+    };
+
+    filteredTransactions.forEach((tx) => {
+      const entry = getOrCreate(tx.supplierName);
+      entry.txs.push(tx);
+      if (tx.poNumber && tx.poNumber.trim()) {
+        entry.poNumbers.add(tx.poNumber.trim());
+      }
+    });
+
+    schedules.forEach((sch) => {
+      if (sch.status === 'CANCELLED') return;
+      const normalizedVendor = normalizeSupplierName(sch.supplierName);
+      if (
+        selectedSupplierFilter !== 'ALL' &&
+        normalizedVendor !== selectedSupplierFilter
+      ) {
+        return;
+      }
+
+      const matchedPo =
+        (sch.poId ? poById.get(sch.poId) : undefined) ||
+        (sch.poNumber ? poByNumber.get(sch.poNumber.trim().toUpperCase()) : undefined);
+
+      // Abaikan jadwal sisa dari PO yang sudah ditutup (CLOSED)
+      if (matchedPo?.status === 'CLOSED' && sch.status !== 'COMPLETED') {
+        return;
+      }
+
+      const entry = getOrCreate(normalizedVendor || matchedPo?.supplierName || '');
+      entry.activeSchedules.push(sch);
+      if (sch.poNumber && sch.poNumber.trim()) {
+        entry.poNumbers.add(sch.poNumber.trim());
+      }
+    });
+
+    const list: VendorRitaseBreakdown[] = Array.from(vendorMap.values()).map((entry) => {
+      const totalReceivedRits = entry.txs.length;
+      const completedRits = entry.txs.filter((t) => t.status === 'COMPLETED').length;
+      const inProcessRits = entry.txs.filter(
+        (t) => t.status !== 'COMPLETED' && t.status !== 'REJECTED'
+      ).length;
+
+      const totalScheduledRits = entry.activeSchedules.length;
+      const completedScheduleIds = new Set<string>();
+      entry.activeSchedules.forEach((s) => {
+        if (s.status === 'COMPLETED') completedScheduleIds.add(s.id);
+      });
+      entry.txs.forEach((t) => {
+        if (t.status === 'COMPLETED' && t.scheduleId) {
+          completedScheduleIds.add(t.scheduleId);
+        }
+      });
+
+      const effectiveCompletedForSchedule = Math.max(completedRits, completedScheduleIds.size);
+      const remainingFromSchedule =
+        totalScheduledRits > 0
+          ? Math.max(0, totalScheduledRits - effectiveCompletedForSchedule)
+          : 0;
+      const awaitingArrivalRits = Math.max(0, remainingFromSchedule - inProcessRits);
+      const onProgressTotalRits = inProcessRits + awaitingArrivalRits;
+
+      const nettoTons = Number(
+        entry.txs.reduce((acc, curr) => acc + getTransactionNettoTon(curr), 0).toFixed(2)
+      );
+      const avgTonsPerRit =
+        totalReceivedRits > 0 ? Number((nettoTons / totalReceivedRits).toFixed(2)) : 0;
+
+      return {
+        vendorName: entry.vendorName,
+        totalReceivedRits,
+        completedRits,
+        inProcessRits,
+        totalScheduledRits,
+        awaitingArrivalRits,
+        onProgressTotalRits,
+        nettoTons,
+        avgTonsPerRit,
+        poNumbers: Array.from(entry.poNumbers),
+      };
+    });
+
+    return list.sort((a, b) => {
+      if (b.onProgressTotalRits !== a.onProgressTotalRits) {
+        return b.onProgressTotalRits - a.onProgressTotalRits;
+      }
+      if (b.totalReceivedRits !== a.totalReceivedRits) {
+        return b.totalReceivedRits - a.totalReceivedRits;
+      }
+      return a.vendorName.localeCompare(b.vendorName);
+    });
+  }, [filteredTransactions, schedules, purchaseOrders, selectedSupplierFilter]);
+
+  const totalVendorOnProgressRits = useMemo(
+    () => vendorRitaseBreakdown.reduce((acc, v) => acc + v.onProgressTotalRits, 0),
+    [vendorRitaseBreakdown]
+  );
+
   // Max ton for scaling chart bars
   const maxTon = useMemo(() => {
     if (historicalData.length === 0) return 1;
@@ -553,8 +705,20 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
               </div>
             </div>
 
-            {/* KPI 2: Total Ritase & Rata-rata Muatan */}
-            <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+            {/* KPI 2: Total Ritase & Rata-rata Muatan (with Vendor On-Progress Hover Pop-up) */}
+            <div
+              className="relative bg-white border border-slate-300 hover:border-sky-400 hover:shadow-md rounded-xl p-4 shadow-xs transition-all cursor-pointer focus:outline-none"
+              tabIndex={0}
+              onMouseEnter={() => setIsRitasePopupOpen(true)}
+              onMouseLeave={() => setIsRitasePopupOpen(false)}
+              onFocus={() => setIsRitasePopupOpen(true)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setIsRitasePopupOpen(false);
+                }
+              }}
+              onClick={() => setIsRitasePopupOpen((prev) => !prev)}
+            >
               <div className="flex items-center justify-between text-slate-600 text-xs mb-1 font-medium">
                 <span>Total Ritase Armada Diterima</span>
                 <Truck className="w-4 h-4 text-sky-600" />
@@ -571,6 +735,156 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                   {summary.avgTonsPerTruck.toFixed(2)} T/Rit
                 </span>
               </div>
+
+              {/* Hover Pop-up Notification: Breakdown Ritase & On Progress per Vendor */}
+              {isRitasePopupOpen && (
+                <div
+                  className="absolute top-full right-0 pt-2 w-full sm:w-[440px] z-40"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="bg-white border border-slate-300 rounded-xl shadow-2xl ring-1 ring-slate-900/10 overflow-hidden cursor-default">
+                    {/* Pop-up Header */}
+                    <div className="px-3.5 py-2.5 bg-sky-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="w-6 h-6 rounded-lg bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0">
+                          <Building2 className="w-3.5 h-3.5 text-sky-700" />
+                        </div>
+                        <div className="min-w-0">
+                          <h5 className="text-xs font-extrabold text-slate-900 leading-tight truncate">
+                            Rincian Ritase & On Progress per Vendor
+                          </h5>
+                          <p className="text-[10px] text-slate-600 leading-tight mt-0.5">
+                            Breakdown armada diterima dan sisa ritase on progress
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-sky-200 text-[10px] font-mono-num font-bold text-sky-800 shrink-0">
+                        {vendorRitaseBreakdown.length} Vendor
+                      </span>
+                    </div>
+
+                    {/* Vendor List */}
+                    <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                      {vendorRitaseBreakdown.length === 0 ? (
+                        <div className="px-4 py-5 text-center text-xs text-slate-500">
+                          Belum ada data ritase vendor.
+                        </div>
+                      ) : (
+                        vendorRitaseBreakdown.map((vendor) => {
+                          const scheduleTotal = vendor.totalScheduledRits;
+                          const completedPct =
+                            scheduleTotal > 0
+                              ? Math.min(100, (vendor.completedRits / scheduleTotal) * 100)
+                              : 100;
+                          const inProcessPct =
+                            scheduleTotal > 0
+                              ? Math.min(100 - completedPct, (vendor.inProcessRits / scheduleTotal) * 100)
+                              : 0;
+
+                          return (
+                            <div
+                              key={vendor.vendorName}
+                              className="px-3.5 py-2.5 hover:bg-slate-50/80 transition-colors space-y-1.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold text-slate-900 leading-snug break-words">
+                                    {vendor.vendorName}
+                                  </div>
+                                  {vendor.poNumbers.length > 0 && (
+                                    <div className="text-[10px] font-mono-num text-slate-500 mt-0.5">
+                                      PO: {vendor.poNumbers.join(', ')}
+                                    </div>
+                                  )}
+                                </div>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono-num font-bold border shrink-0 whitespace-nowrap ${
+                                    vendor.onProgressTotalRits > 0
+                                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                      : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                  }`}
+                                >
+                                  {vendor.onProgressTotalRits > 0
+                                    ? `On Progress: ${vendor.onProgressTotalRits} Rit`
+                                    : 'On Progress: 0 Rit'}
+                                </span>
+                              </div>
+
+                              {/* Numeric Detail Row */}
+                              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10.5px]">
+                                <div className="flex flex-wrap items-center gap-2 font-mono-num">
+                                  <span className="text-slate-700 font-semibold">
+                                    Diterima:{' '}
+                                    <strong className="text-slate-950">
+                                      {scheduleTotal > 0
+                                        ? `${vendor.totalReceivedRits}/${scheduleTotal}`
+                                        : vendor.totalReceivedRits}{' '}
+                                      Rit
+                                    </strong>
+                                  </span>
+                                  <span className="text-emerald-700 font-semibold">
+                                    Selesai: {vendor.completedRits}
+                                  </span>
+                                  <span
+                                    className={`font-semibold ${
+                                      vendor.inProcessRits > 0 ? 'text-sky-700' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    Proses: {vendor.inProcessRits}
+                                  </span>
+                                  {vendor.awaitingArrivalRits > 0 && (
+                                    <span className="text-amber-800 font-semibold">
+                                      Sisa Jadwal: {vendor.awaitingArrivalRits}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="font-mono-num text-[10px] text-slate-600 font-semibold">
+                                  {vendor.nettoTons.toLocaleString('id-ID', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}{' '}
+                                  Ton
+                                </span>
+                              </div>
+
+                              {/* Schedule Progress Bar */}
+                              {scheduleTotal > 0 && (
+                                <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
+                                  <div
+                                    className="h-full bg-emerald-500 transition-all duration-300"
+                                    style={{ width: `${completedPct}%` }}
+                                  />
+                                  {inProcessPct > 0 && (
+                                    <div
+                                      className="h-full bg-sky-500 transition-all duration-300"
+                                      style={{ width: `${inProcessPct}%` }}
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {/* Pop-up Footer Summary */}
+                    <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                      <span className="text-slate-600 font-medium font-mono-num">
+                        Total Diterima:{' '}
+                        <strong className="text-slate-900">{summary.totalTrucks} Rit</strong>
+                      </span>
+                      <span
+                        className={`font-mono-num font-bold ${
+                          totalVendorOnProgressRits > 0 ? 'text-amber-800' : 'text-emerald-700'
+                        }`}
+                      >
+                        Total On Progress: {totalVendorOnProgressRits} Rit
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
