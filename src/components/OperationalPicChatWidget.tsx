@@ -456,8 +456,8 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
       TIMBANG_KELUAR: activeTxs.filter((t) => t.status === 'TIMBANG_KELUAR').length,
       QC_LAB: transactions.filter(
         (t) =>
-          t.status === 'COMPLETED' &&
-          (!t.labResults || !t.labResults.calorieGAR || t.labResults.calorieGAR <= 0)
+          (Boolean(t.weighOutTime) || t.status === 'GATE_OUT' || t.status === 'COMPLETED') &&
+          !t.qcTime
       ).length,
     };
 

@@ -273,23 +273,29 @@ export function buildAppNotifications({
     }
   });
 
-  // 5. Pending QC-PA Lab Input (Completed trucks >= 24h without labResults)
-  const pendingLabAll = allCompleted.filter(
-    (t) => !t.labResults || !t.labResults.calorieGAR || t.labResults.calorieGAR <= 0
+  // 5. Pending QC-PA Lab Input (disinkronkan dengan badge Sidebar & menu QC-PA)
+  const pendingQcList = transactions.filter(
+    (t) =>
+      (Boolean(t.weighOutTime) || t.status === 'GATE_OUT' || t.status === 'COMPLETED') &&
+      !t.qcTime
   );
-  const pendingLabOver24h = pendingLabAll.filter((t) => {
-    const refTime = new Date(t.weighOutTime || t.gateOutTime || t.gateInTime || 0).getTime();
-    return refTime > 0 && now.getTime() - refTime >= DAY_MS;
-  });
 
-  if (pendingLabOver24h.length > 0) {
+  if (pendingQcList.length > 0) {
+    const over24hCount = pendingQcList.filter((t) => {
+      const refTime = new Date(t.weighOutTime || t.gateOutTime || t.gateInTime || 0).getTime();
+      return refTime > 0 && now.getTime() - refTime >= DAY_MS;
+    }).length;
+
     notifications.push({
-      id: `qc-pending-24h-${pendingLabOver24h.length}`,
+      id: `qc-pending-${pendingQcList.length}`,
       severity: 'WARNING',
       category: 'QC',
-      title: `${pendingLabOver24h.length} Ritase Menunggu Hasil Lab QC-PA`,
-      description: `Terdapat ${pendingLabOver24h.length} pengiriman selesai ≥24 jam yang belum dilengkapi hasil uji kalori GAR / QC-PA.`,
-      metaLabel: `${pendingLabOver24h.length} Pending`,
+      title: `${pendingQcList.length} Ritase Menunggu Hasil Lab QC-PA`,
+      description:
+        over24hCount > 0 && over24hCount < pendingQcList.length
+          ? `Terdapat ${pendingQcList.length} ritase pasca timbang keluar yang belum dilengkapi hasil uji lab QC-PA (${over24hCount} di antaranya ≥24 jam).`
+          : `Terdapat ${pendingQcList.length} ritase pasca timbang keluar yang belum dilengkapi hasil uji lab QC-PA.`,
+      metaLabel: `${pendingQcList.length} Pending`,
       targetTab: 'qc',
       sortPriority: 64,
     });
