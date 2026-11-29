@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   Menu, 
   Clock, 
-  FileSpreadsheet, 
-  RefreshCw, 
+  Calendar,
   Download, 
   Upload, 
   RotateCcw,
@@ -16,9 +15,9 @@ interface TopHeaderProps {
   onToggleSidebarMobile: () => void;
   onToggleSidebarCollapse: () => void;
   isSidebarCollapsed: boolean;
-  sheetConfig: GoogleSheetConfig;
-  onTriggerSync: () => void;
-  isSyncing: boolean;
+  sheetConfig?: GoogleSheetConfig;
+  onTriggerSync?: () => void;
+  isSyncing?: boolean;
   onResetData: () => void;
   onExportBackup: () => void;
   onImportBackup: (json: string) => void;
@@ -46,22 +45,26 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onToggleSidebarMobile,
   onToggleSidebarCollapse,
   isSidebarCollapsed,
-  sheetConfig,
-  onTriggerSync,
-  isSyncing,
   onResetData,
   onExportBackup,
   onImportBackup,
-  pendingSheetSync = false,
-  onOpenSheetsHub,
   isAdminUser = true,
 }) => {
+  const [currentDate, setCurrentDate] = useState<string>('');
   const [currentTime, setCurrentTime] = useState<string>('');
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const updateTime = () => {
+    const updateDateTime = () => {
       const now = new Date();
+      setCurrentDate(
+        now.toLocaleDateString('id-ID', {
+          weekday: 'long',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      );
       setCurrentTime(
         now.toLocaleTimeString('id-ID', {
           hour: '2-digit',
@@ -71,8 +74,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         })
       );
     };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
+    updateDateTime();
+    const interval = setInterval(updateDateTime, 1000);
     return () => clearInterval(interval);
   }, []);
 
@@ -126,54 +129,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
         </div>
       </div>
 
-      {/* Right: Clock, Google Sheets Sync Trigger, Data Backup Tools */}
+      {/* Right: Live Date & Clock, Data Backup Tools */}
       <div className="flex items-center gap-2 sm:gap-2.5">
 
-        {/* Live Digital Clock */}
-        <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 bg-slate-950 rounded-lg border border-slate-800 text-xs text-slate-200 font-mono-num shadow-xs">
-          <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <span className="font-bold">{currentTime} WIB</span>
+        {/* Live Date & Digital Clock */}
+        <div className="hidden md:flex items-center gap-2.5 px-3 py-1.5 bg-slate-950 rounded-lg border border-slate-800 text-xs text-slate-200 shadow-xs whitespace-nowrap">
+          <div className="flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="font-semibold text-slate-800">{currentDate}</span>
+          </div>
+          <span className="text-slate-400">|</span>
+          <div className="flex items-center gap-1.5 font-mono-num">
+            <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="font-bold">{currentTime} WIB</span>
+          </div>
         </div>
-
-        {/* Google Sheet Sync / Hub Button */}
-        {(() => {
-          const isSheetReady = Boolean(
-            (sheetConfig.spreadsheetId && sheetConfig.databaseEnabled) || sheetConfig.webhookUrl
-          );
-          return (
-            <button
-              type="button"
-              onClick={isSheetReady ? onTriggerSync : onOpenSheetsHub || onTriggerSync}
-              disabled={isSyncing}
-              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all whitespace-nowrap cursor-pointer ${
-                pendingSheetSync
-                  ? 'bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100'
-                  : isSheetReady
-                    ? 'bg-emerald-50 text-emerald-900 border-emerald-400 hover:bg-emerald-100'
-                    : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-750'
-              }`}
-              title={
-                sheetConfig.spreadsheetId
-                  ? `Database Google Sheets: ${sheetConfig.spreadsheetTitle || sheetConfig.spreadsheetId}`
-                  : 'Atur Database Google Sheets'
-              }
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-              <span className="hidden sm:inline">
-                {isSyncing
-                  ? 'Menyinkronkan...'
-                  : pendingSheetSync
-                    ? 'Simpan ke Google Sheet'
-                    : isSheetReady
-                      ? 'Google Sheets DB'
-                      : 'Setup Google Sheet'}
-              </span>
-              <RefreshCw
-                className={`w-3 h-3 ${isSyncing ? 'animate-spin text-emerald-700' : 'text-slate-500'}`}
-              />
-            </button>
-          );
-        })()}
 
         {/* Backup / Export / Reset Controls */}
         <div className="flex items-center gap-1 border-l border-slate-800 pl-2">
