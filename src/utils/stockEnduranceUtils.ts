@@ -244,3 +244,222 @@ export function computeStockEndurance(
     alertMessage,
   };
 }
+
+export interface StockVsUsagePoint {
+  dateKey: string;
+  shortLabel: string;
+  fullLabel: string;
+  incomingTons: number;
+  usageTons: number;
+  stockBalanceTons: number;
+  isBelowSafety: boolean;
+}
+
+export interface StockVsUsageSeriesResult {
+  points: StockVsUsagePoint[];
+  windowFallbackUsed: boolean;
+  totalUsageInSeriesTons: number;
+  totalIncomingInSeriesTons: number;
+}
+
+const formatLocalYmd = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const extractDateKey = (value?: string): string | null => {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return formatLocalYmd(parsed);
+};
+
+const getTxNettoKg = (tx: {
+  nettoWeight?: number;
+  nettoTons?: number;
+  grossWeight?: number;
+  tareWeight?: number;
+}): number => {
+  if (typeof tx.nettoWeight === 'number' && Number.isFinite(tx.nettoWeight) && tx.nettoWeight > 0) {
+    return tx.nettoWeight;
+  }
+  if (typeof tx.nettoTons === 'number' && Number.isFinite(tx.nettoTons) && tx.nettoTons > 0) {
+    return Math.round(tx.nettoTons * 1000);
+  }
+  if (
+    typeof tx.grossWeight === 'number' &&
+    typeof tx.tareWeight === 'number' &&
+    tx.grossWeight > tx.tareWeight
+  ) {
+    return tx.grossWeight - tx.tareWeight;
+  }
+  return 0;
+};
+
+export function buildStockVsUsageSeries(
+  completedTransactions: Array<{
+    weighOutTime?: string;
+    gateOutTime?: string;
+    gateInTime?: string;
+    suratJalanDate?: string;
+    nettoWeight?: number;
+    nettoTons?: number;
+    grossWeight?: number;
+    tareWeight?: number;
+  }>,
+  coalOutgoing: CoalOutgoingRecord[],
+  windowMode: UsageWindowMode,
+  safetyStockTons: number
+): StockVsUsageSeriesResult {
+  const incomingByDateKg = new Map<string, number>();
+  const usageByDateKg = new Map<string, number>();
+
+  completedTransactions.forEach((tx) => {
+    const kg = getTxNettoKg(tx);
+    if (kg <= 0) return;
+    const key =
+      extractDateKey(tx.weighOutTime) ||
+      extractDateKey(tx.gateOutTime) ||
+      extractDateKey(tx.gateInTime) ||
+      extractDateKey(tx.suratJalanDate);
+    if (!key) return;
+    incomingByDateKg.set(key, (incomingByDateKg.get(key) || 0) + kg);
+  });
+
+  coalOutgoing.forEach((rec) => {
+    const kg = getRecordKg(rec);
+    if (kg <= 0) return;
+    const key = extractDateKey(rec.date);
+    if (!key) return;
+    usageByDateKg.set(key, (usageByDateKg.get(key) || 0) + kg);
+  });
+
+  const allDateKeys = Array.from(
+    new Set<string>([...incomingByDateKg.keys(), ...usageByDateKg.keys()])
+  ).sort();
+
+  if (allDateKeys.length === 0) {
+    return {
+      points: [],
+      windowFallbackUsed: false,
+      totalUsageInSeriesTons: 0,
+      totalIncomingInSeriesTons: 0,
+    };
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayKey = formatLocalYmd(today);
+
+  const firstKey = allDateKeys[0];
+  const lastDataKey = allDateKeys[allDateKeys.length - 1];
+  const latestKey = lastDataKey < todayKey ? todayKey : lastDataKey;
+
+  const firstDate = parseLocalYmd(firstKey)!;
+  const latestDate = parseLocalYmd(latestKey)!;
+
+  // Build continuous daily timeline if span <= 62 days, otherwise use active event dates + latestKey
+  const spanDays = Math.round((latestDate.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24));
+  let fullTimelineKeys: string[] = [];
+
+  if (spanDays <= 62) {
+    const cursor = new Date(firstDate);
+    while (cursor <= latestDate) {
+      fullTimelineKeys.push(formatLocalYmd(cursor));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+  } else {
+    fullTimelineKeys = [...allDateKeys];
+    if (fullTimelineKeys[fullTimelineKeys.length - 1] !== latestKey) {
+      fullTimelineKeys.push(latestKey);
+    }
+  }
+
+  // Ensure at least 2 points so a line segment always renders cleanly
+  if (fullTimelineKeys.length === 1) {
+    const prevDate = new Date(firstDate);
+    prevDate.setDate(prevDate.getDate() - 1);
+    fullTimelineKeys.unshift(formatLocalYmd(prevDate));
+  }
+
+  // Compute exact cumulative stock balance across the full timeline
+  let runningBalanceKg = 0;
+  const fullPoints: StockVsUsagePoint[] = fullTimelineKeys.map((dateKey) => {
+    const inKg = incomingByDateKg.get(dateKey) || 0;
+    const outKg = usageByDateKg.get(dateKey) || 0;
+    runningBalanceKg += inKg - outKg;
+
+    const d = parseLocalYmd(dateKey);
+    const shortLabel = d
+      ? d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })
+      : dateKey;
+    const fullLabel = d
+      ? d.toLocaleDateString('id-ID', {
+          weekday: 'short',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        })
+      : dateKey;
+
+    const stockBalanceTons = Number((runningBalanceKg / 1000).toFixed(2));
+    return {
+      dateKey,
+      shortLabel,
+      fullLabel,
+      incomingTons: Number((inKg / 1000).toFixed(2)),
+      usageTons: Number((outKg / 1000).toFixed(2)),
+      stockBalanceTons,
+      isBelowSafety:
+        stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+    };
+  });
+
+  // Apply window filter (7D / 30D / ALL) while preserving exact cumulative stock balances
+  let points = fullPoints;
+  let windowFallbackUsed = false;
+
+  if (windowMode !== 'ALL') {
+    const windowDays = windowMode === '7D' ? 7 : 30;
+    const cutoffToday = new Date(today);
+    cutoffToday.setDate(cutoffToday.getDate() - (windowDays - 1));
+    const cutoffKey = formatLocalYmd(cutoffToday);
+
+    const sliced = fullPoints.filter((p) => p.dateKey >= cutoffKey);
+    const hasActivityInSlice = sliced.some((p) => p.incomingTons > 0 || p.usageTons > 0);
+
+    if (sliced.length >= 2 && hasActivityInSlice) {
+      points = sliced;
+    } else {
+      // Anchor window to the last N days of available data so chart stays meaningful
+      const anchorEnd = parseLocalYmd(lastDataKey) || latestDate;
+      const anchorCutoff = new Date(anchorEnd);
+      anchorCutoff.setDate(anchorCutoff.getDate() - (windowDays - 1));
+      const anchorCutoffKey = formatLocalYmd(anchorCutoff);
+      const anchored = fullPoints.filter(
+        (p) => p.dateKey >= anchorCutoffKey && p.dateKey <= lastDataKey
+      );
+      if (anchored.length >= 2) {
+        points = anchored;
+        windowFallbackUsed = true;
+      } else {
+        points = fullPoints.slice(-windowDays);
+        windowFallbackUsed = true;
+      }
+    }
+  }
+
+  const totalUsageInSeriesTons = Number(
+    points.reduce((acc, p) => acc + p.usageTons, 0).toFixed(2)
+  );
+  const totalIncomingInSeriesTons = Number(
+    points.reduce((acc, p) => acc + p.incomingTons, 0).toFixed(2)
+  );
+
+  return {
+    points,
+    windowFallbackUsed,
+    totalUsageInSeriesTons,
+    totalIncomingInSeriesTons,
+  };
+}

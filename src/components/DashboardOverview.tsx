@@ -40,6 +40,7 @@ import { formatDisplayTicketNumber } from '../utils/ticketUtils';
 import { TransactionTimelineModal } from './TransactionTimelineModal';
 import { CoalReceivingHistoricalSection } from './CoalReceivingHistoricalSection';
 import { SupplierPerformanceChart } from './SupplierPerformanceChart';
+import { StockVsUsageLineChart } from './StockVsUsageLineChart';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
 import {
   StockSafetyConfig,
@@ -48,6 +49,7 @@ import {
   loadStockSafetyConfig,
   saveStockSafetyConfig,
   computeStockEndurance,
+  buildStockVsUsageSeries,
 } from '../utils/stockEnduranceUtils';
 
 interface DashboardOverviewProps {
@@ -304,6 +306,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         stockSafetyConfig
       ),
     [outgoingStats.estimatedStockBalanceTons, coalOutgoing, remainingActivePoTons, stockSafetyConfig]
+  );
+
+  const stockVsUsageSeries = useMemo(
+    () =>
+      buildStockVsUsageSeries(
+        allCompleted,
+        coalOutgoing,
+        stockSafetyConfig.usageWindow,
+        stockSafetyConfig.safetyStockTons
+      ),
+    [allCompleted, coalOutgoing, stockSafetyConfig.usageWindow, stockSafetyConfig.safetyStockTons]
   );
 
   const validCalorieList = completedToday
@@ -1666,7 +1679,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     <span>Stok vs Batas Min</span>
                   </span>
                   <span
-                    className={`font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded border ${
+                    className={`font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
                       isAtOrBelowMinStock
                         ? 'bg-white/90 text-red-900 border-red-400'
                         : 'bg-white/90 text-lime-900 border-lime-400'
@@ -1779,6 +1792,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Line Chart: Tren Saldo Stok vs Pemakaian Harian */}
+        <StockVsUsageLineChart
+          series={stockVsUsageSeries}
+          safetyStockTons={stockEndurance.safetyStockTons}
+          usageWindow={stockSafetyConfig.usageWindow}
+          onOpenOutgoing={() => onNavigate('coal-outgoing')}
+        />
 
         {/* Actionable Reorder / Critical Alert Strip */}
         {stockEndurance.alertMessage && (
