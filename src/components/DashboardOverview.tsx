@@ -225,10 +225,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const weighInCount = transactions.filter((t) => t.status === 'TIMBANG_MASUK').length;
   const unloadingCount = transactions.filter((t) => t.status === 'BONGKAR' || t.status === 'QC_CHECK').length;
   const weighOutCount = transactions.filter((t) => t.status === 'TIMBANG_KELUAR').length;
-  const pendingIndependentQcCount = transactions.filter(
-    (t) => (Boolean(t.weighOutTime) || t.status === 'GATE_OUT' || t.status === 'COMPLETED') && !t.qcTime
-  ).length;
-  const completedQcCount = transactions.filter((t) => Boolean(t.qcTime)).length;
   const completedCount = allCompleted.length;
 
   // Notifikasi Keterlambatan: Jadwal yang seharusnya ada kiriman namun belum ada kedatangan di Pos Security
@@ -2293,38 +2289,116 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
 
-        {/* Independent Post-Process QC-PA Bar (Placed After Timbang Keluar, Excluded from Hours) */}
-        <div
-          onClick={() => onNavigate('qc')}
-          className="mt-3 cursor-pointer bg-slate-950/60 hover:bg-slate-800/80 border border-dashed border-slate-700 hover:border-indigo-500/60 rounded-lg p-3.5 transition-all flex flex-wrap items-center justify-between gap-3 group"
-        >
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center shrink-0">
-              <FlaskConical className="w-4 h-4 text-indigo-400" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-bold text-slate-200">
-                  Uji Lab Independen (Pasca Timbang Keluar): QC-PA
+        {/* Compact Simple Outstanding Armada Proses Penerimaan Strip */}
+        <div className="mt-3 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Truck className="w-4 h-4 text-sky-600 shrink-0" />
+              <span className="text-xs font-bold text-slate-900">
+                Outstanding Armada Proses Penerimaan
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded text-[10px] font-mono-num font-bold border ${
+                  activeTrucksInside.length > 0
+                    ? 'bg-sky-50 text-sky-800 border-sky-300'
+                    : 'bg-white text-slate-600 border-slate-300'
+                }`}
+              >
+                {activeTrucksInside.length} Kendaraan
+              </span>
+              {activeTrucksInside.length === 0 && (
+                <span className="text-[11px] text-slate-500">
+                  · Tidak ada armada sedang antri/beroperasi di terminal
                 </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                  Diluar Hitungan Jam Proses · Estimasi Lab ≥24 Jam
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Diupdate terpisah oleh PIC QC setelah proses armada selesai tanpa mengganggu hitungan durasi Gate In s.d. Timbang Keluar / Gate Out.
-              </p>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('security')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px] rounded-md transition-colors cursor-pointer shrink-0"
+            >
+              <span>Check-In Armada Baru</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
           </div>
 
-          <div className="flex items-center gap-4 font-mono-num">
-            <div className="text-right">
-              <span className="text-[10px] text-slate-400 font-sans block">Menunggu Update PIC QC</span>
-              <strong className="text-base font-bold text-amber-400">{pendingIndependentQcCount} Rit</strong>
-              <span className="text-[10px] text-slate-500 ml-1.5">({completedQcCount} Selesai Lab)</span>
+          {activeTrucksInside.length > 0 && (
+            <div className="mt-2.5 pt-2 border-t border-slate-200/80 space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+              {activeTrucksInside.map((tx) => {
+                let badgeColor = 'text-amber-800 bg-amber-50 border-amber-300';
+                let nextActionTab: ActiveTab = 'weigh-in';
+                let nextActionLabel = 'Timbang Masuk';
+
+                if (tx.status === 'GATE_IN') {
+                  badgeColor = 'text-blue-800 bg-blue-50 border-blue-300';
+                  nextActionTab = 'weigh-in';
+                  nextActionLabel = 'Timbang Gross';
+                } else if (tx.status === 'TIMBANG_MASUK' || tx.status === 'QC_CHECK') {
+                  badgeColor = 'text-amber-800 bg-amber-50 border-amber-300';
+                  nextActionTab = 'unloading';
+                  nextActionLabel = 'Bongkar';
+                } else if (tx.status === 'BONGKAR') {
+                  badgeColor = 'text-sky-800 bg-sky-50 border-sky-300';
+                  nextActionTab = 'weigh-out';
+                  nextActionLabel = 'Timbang Tare';
+                } else if (tx.status === 'TIMBANG_KELUAR') {
+                  badgeColor = 'text-emerald-800 bg-emerald-50 border-emerald-300';
+                  nextActionTab = 'weigh-out';
+                  nextActionLabel = 'Timbang Tare';
+                } else if (tx.status === 'GATE_OUT') {
+                  badgeColor = 'text-rose-800 bg-rose-50 border-rose-300';
+                  nextActionTab = 'security';
+                  nextActionLabel = 'Checkout Keluar';
+                }
+
+                return (
+                  <div
+                    key={tx.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onNavigate(nextActionTab, tx.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onNavigate(nextActionTab, tx.id);
+                      }
+                    }}
+                    className="px-3 py-2 bg-white border border-slate-200 hover:border-amber-400 rounded-lg transition-colors flex flex-wrap items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] min-w-0">
+                      <span className="font-mono-num font-bold text-slate-900 bg-amber-50 px-2 py-0.5 rounded border border-amber-300">
+                        {tx.vehiclePlate}
+                      </span>
+                      <span className="font-semibold text-slate-800">{tx.driverName}</span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-mono-num font-bold text-amber-800">{tx.poNumber}</span>
+                      <span className="text-slate-600 truncate max-w-[200px]">{tx.supplierName}</span>
+                      {tx.grossWeight > 0 ? (
+                        <span className="font-mono-num text-slate-600">
+                          (Gross {(tx.grossWeight / 1000).toFixed(2)} T)
+                        </span>
+                      ) : tx.suratJalanWeight > 0 ? (
+                        <span className="font-mono-num text-slate-600">
+                          (SJ {(tx.suratJalanWeight / 1000).toFixed(2)} T)
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2 py-0.5 text-[10px] font-bold rounded border ${badgeColor}`}>
+                        {tx.status}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800">
+                        <span>{nextActionLabel}</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-amber-400 transition-colors" />
-          </div>
+          )}
         </div>
       </div>
 
@@ -3389,210 +3463,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             )}
           </div>
         )}
-      </div>
-
-      {/* Two Column Layout: Active Armada In-Plant & PO Quota Status */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Live Radar of Trucks Currently In Progress */}
-        <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-900 tracking-wide flex items-center gap-2">
-                <Truck className="w-5 h-5 text-sky-600" />
-                <span>Outstanding Armada Proses Penerimaan</span>
-              </h3>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Klik kartu armada untuk langsung memproses ke tahap berikutnya
-              </p>
-            </div>
-            <span className="text-xs text-slate-700 font-mono-num font-bold">
-              {activeTrucksInside.length} Kendaraan
-            </span>
-          </div>
-
-          {activeTrucksInside.length === 0 ? (
-            <div className="text-center py-10 text-slate-500">
-              <Truck className="w-10 h-10 mx-auto mb-2 text-slate-600" />
-              <p className="text-sm">Tidak ada armada yang sedang antri atau beroperasi di dalam area terminal.</p>
-              <button
-                type="button"
-                onClick={() => onNavigate('security')}
-                className="mt-3 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-lg transition-colors"
-              >
-                Check-In Armada Baru di Pos Security
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
-              {activeTrucksInside.map((tx) => {
-                let badgeColor = 'text-amber-400 bg-amber-500/10 border-amber-500/30';
-                let nextActionTab: ActiveTab = 'weigh-in';
-                let nextActionLabel = 'Lanjut Timbang Masuk';
-
-                if (tx.status === 'GATE_IN') {
-                  badgeColor = 'text-blue-400 bg-blue-500/10 border-blue-500/30';
-                  nextActionTab = 'weigh-in';
-                  nextActionLabel = 'Timbang Gross (Masuk)';
-                } else if (tx.status === 'TIMBANG_MASUK') {
-                  badgeColor = 'text-amber-400 bg-amber-500/10 border-amber-500/30';
-                  nextActionTab = 'unloading';
-                  nextActionLabel = 'Bongkar di Stockpile';
-                } else if (tx.status === 'QC_CHECK') {
-                  badgeColor = 'text-sky-400 bg-sky-500/10 border-sky-500/30';
-                  nextActionTab = 'unloading';
-                  nextActionLabel = 'Bongkar di Stockpile';
-                } else if (tx.status === 'BONGKAR') {
-                  badgeColor = 'text-sky-400 bg-sky-500/10 border-sky-500/30';
-                  nextActionTab = 'weigh-out';
-                  nextActionLabel = 'Timbang Tare (Keluar)';
-                } else if (tx.status === 'TIMBANG_KELUAR') {
-                  badgeColor = 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30';
-                  nextActionTab = 'weigh-out';
-                  nextActionLabel = 'Timbang Tare';
-                } else if (tx.status === 'GATE_OUT') {
-                  badgeColor = 'text-rose-400 bg-rose-500/10 border-rose-500/30';
-                  nextActionTab = 'security';
-                  nextActionLabel = 'Checkout Gerbang Keluar';
-                }
-
-                return (
-                  <div
-                    key={tx.id}
-                    className="p-3.5 bg-slate-950/70 border border-slate-800/90 rounded-lg hover:border-slate-700 transition-colors flex flex-wrap items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-num text-sm font-bold text-white tracking-wide bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
-                          {tx.vehiclePlate}
-                        </span>
-                        <span className="text-xs font-semibold text-slate-300">
-                          {tx.driverName}
-                        </span>
-                        <span className="text-xs text-slate-500">· {tx.transporterName}</span>
-                      </div>
-                      <div className="text-xs text-slate-400 flex flex-wrap items-center gap-2">
-                        <span>PO: <strong className="text-slate-300 font-mono-num">{tx.poNumber}</strong></span>
-                        <span>·</span>
-                        <span>Supplier: <strong className="text-slate-300">{tx.supplierName}</strong></span>
-                        {tx.suratJalanWeight > 0 && (
-                          <>
-                            <span>·</span>
-                            <span>SJ: <strong className="text-slate-300 font-mono-num">{(tx.suratJalanWeight / 1000).toFixed(2)} Ton</strong></span>
-                          </>
-                        )}
-                        {tx.grossWeight > 0 && (
-                          <>
-                            <span>·</span>
-                            <span>Gross: <strong className="text-amber-400 font-mono-num">{(tx.grossWeight / 1000).toFixed(2)} Ton</strong></span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className={`px-2.5 py-1 text-[11px] font-semibold rounded border ${badgeColor}`}>
-                        {tx.status}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate(nextActionTab, tx.id)}
-                        className="flex items-center gap-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors whitespace-nowrap"
-                      >
-                        <span>{nextActionLabel}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-amber-400" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Right 1 Col: Purchase Order (PO) Quota & Progress — Tema Coklat Muda Kopi Degradasi */}
-        <div className="po-coffee-card rounded-2xl overflow-hidden flex flex-col">
-          {/* Garis Aksen Kopi Degradasi di Bagian Atas Panel */}
-          <div className="h-1.5 w-full bg-gradient-to-r from-[#5c361c] via-[#9a6234] to-[#cfa072]" />
-
-          {/* Header Coklat Muda Kopi Degradasi */}
-          <div className="po-coffee-header flex items-center justify-between gap-2 px-5 py-4">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 bg-gradient-to-br from-[#fffaf4] to-[#e6c9ab] border border-[#c4966c] shadow-2xs">
-                <Warehouse className="w-4.5 h-4.5 text-[#7c4821]" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-black text-[#3b2110] tracking-wide leading-tight">
-                  Monitoring Outstanding PO Batubara
-                </h3>
-                <p className="text-xs text-[#6b482c] mt-0.5">Realisasi tonase vs kontrak</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('po')}
-              className="text-[11px] text-[#7c441c] hover:text-[#4a2710] font-bold px-2.5 py-1 rounded-lg bg-[#fffaf4]/85 hover:bg-[#fffaf4] border border-[#cfa982] transition-colors shrink-0 cursor-pointer shadow-2xs"
-            >
-              Lihat Semua PO
-            </button>
-          </div>
-
-          <div className="p-4 sm:p-5 space-y-3.5">
-            {purchaseOrders.length === 0 ? (
-              <div className="text-center py-6 text-[#6b482c] text-xs bg-[#fffcf8]/80 rounded-xl border border-[#d6b696]">
-                Belum ada Purchase Order (PO) aktif.
-              </div>
-            ) : (
-              purchaseOrders.map((po) => {
-                const pct = po.targetTonnage > 0 ? (po.receivedTonnage / po.targetTonnage) * 100 : 0;
-                const remaining = Math.max(0, po.targetTonnage - po.receivedTonnage);
-
-                return (
-                  <div
-                    key={po.id}
-                    className="po-coffee-kpi-latte p-3.5 rounded-xl border shadow-2xs transition-all hover:shadow-sm"
-                  >
-                    <div className="flex justify-between items-start gap-2 mb-1.5">
-                      <div className="min-w-0">
-                        <span className="inline-block text-xs font-black text-[#6b3c19] bg-[#f5e3cf] px-2 py-0.5 rounded-md border border-[#cfa57c] font-mono-num">
-                          {po.poNumber}
-                        </span>
-                        <div className="text-xs font-bold text-[#3b2110] truncate max-w-[210px] mt-1" title={po.supplierName}>
-                          {po.supplierName}
-                        </div>
-                      </div>
-                      <span className="text-sm font-mono-num font-black text-[#7c441c] shrink-0">
-                        {pct.toFixed(1)}%
-                      </span>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="w-full bg-[#e4cab0] rounded-full h-2.5 my-2.5 overflow-hidden border border-[#d3b290]/60">
-                      <div
-                        className="bg-gradient-to-r from-[#b45309] via-[#d97706] to-[#f59e0b] h-full rounded-full transition-all duration-500"
-                        style={{ width: `${Math.min(100, pct)}%` }}
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap justify-between items-center gap-x-2 gap-y-1 text-[11px] text-[#6b482c] font-mono-num pt-2 border-t border-[#dcc0a2]/80">
-                      <span>
-                        Diterima:{' '}
-                        <strong className="text-emerald-800">{po.receivedTonnage.toLocaleString('id-ID')} Kg</strong>
-                      </span>
-                      <span>
-                        Qty PO:{' '}
-                        <strong className="text-[#3b2110]">{po.targetTonnage.toLocaleString('id-ID')} Kg</strong>
-                      </span>
-                      <span>
-                        Sisa:{' '}
-                        <strong className="text-[#7c441c]">{remaining.toLocaleString('id-ID')} Kg</strong>
-                      </span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
       </div>
 
       {/* Modal Detailed Graphical Timeline */}
