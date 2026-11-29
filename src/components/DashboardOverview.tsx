@@ -1041,60 +1041,116 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
 
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => onNavigate('coal-outgoing')}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onNavigate('coal-outgoing');
-            }
-          }}
-          title="Klik untuk melihat rincian penerimaan & pengeluaran stok batubara"
-          className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-amber-400 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
-            <span>Saldo Akhir</span>
-            <Warehouse className={`w-4 h-4 ${outgoingStats.estimatedStockBalanceKg < 0 ? 'text-rose-400' : 'text-emerald-400'}`} />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span
-              className={`text-2xl 2xl:text-3xl font-bold font-mono-num ${
-                outgoingStats.estimatedStockBalanceKg < 0 ? 'text-rose-400' : 'text-emerald-400'
+        {(() => {
+          const isSaldoAtOrBelowMin =
+            stockEndurance.currentStockTons <= 0 ||
+            (stockEndurance.safetyStockTons > 0 &&
+              stockEndurance.currentStockTons <= stockEndurance.safetyStockTons);
+
+          return (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => onNavigate('coal-outgoing')}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onNavigate('coal-outgoing');
+                }
+              }}
+              title="Klik untuk melihat rincian penerimaan & pengeluaran stok batubara"
+              className={`rounded-xl p-4 transition-all cursor-pointer ${
+                isSaldoAtOrBelowMin
+                  ? 'bg-red-200 border-2 border-red-500 shadow-md shadow-red-200/90 hover:border-red-600'
+                  : 'bg-lime-200/85 border-2 border-lime-500 shadow-sm shadow-lime-200/80 hover:border-lime-600'
               }`}
             >
-              {outgoingStats.estimatedStockBalanceTons.toLocaleString('id-ID', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </span>
-            <span className="text-xs font-semibold text-slate-400">Ton</span>
-          </div>
-          <div className="mt-2 text-[11px] text-slate-400 space-y-0.5">
-            <div className="flex items-center justify-between gap-2 font-mono-num">
-              <span className="font-semibold text-slate-700">
-                {outgoingStats.estimatedStockBalanceKg.toLocaleString('id-ID')} Kg
-              </span>
-              {stockEndurance.daysOfSupply !== null && (
+              <div
+                className={`flex items-center justify-between text-xs font-bold mb-1 ${
+                  isSaldoAtOrBelowMin ? 'text-red-900' : 'text-lime-900'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {isSaldoAtOrBelowMin ? (
+                    <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-85" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600" />
+                    </span>
+                  ) : (
+                    <span
+                      className="inline-flex h-2 w-2 rounded-full bg-lime-600 shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>Saldo Akhir</span>
+                </span>
+                <Warehouse
+                  className={`w-4 h-4 ${isSaldoAtOrBelowMin ? 'text-red-700' : 'text-lime-800'}`}
+                />
+              </div>
+              <div className="flex items-baseline gap-2">
                 <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                    stockEndurance.statusLevel === 'CRITICAL'
-                      ? 'bg-rose-50 text-rose-800 border-rose-300'
-                      : stockEndurance.statusLevel === 'WARNING'
-                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                        : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  className={`text-2xl 2xl:text-3xl font-black font-mono-num ${
+                    isSaldoAtOrBelowMin ? 'text-red-950' : 'text-lime-950'
                   }`}
                 >
-                  ±{stockEndurance.daysOfSupply.toLocaleString('id-ID')} Hr
+                  {outgoingStats.estimatedStockBalanceTons.toLocaleString('id-ID', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </span>
-              )}
+                <span
+                  className={`text-xs font-bold ${
+                    isSaldoAtOrBelowMin ? 'text-red-900' : 'text-lime-900'
+                  }`}
+                >
+                  Ton
+                </span>
+              </div>
+              <div className="mt-2 text-[11px] space-y-0.5">
+                <div className="flex items-center justify-between gap-2 font-mono-num">
+                  <span
+                    className={`font-bold ${
+                      isSaldoAtOrBelowMin ? 'text-red-950' : 'text-lime-950'
+                    }`}
+                  >
+                    {outgoingStats.estimatedStockBalanceKg.toLocaleString('id-ID')} Kg
+                  </span>
+                  {stockEndurance.daysOfSupply !== null && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap shrink-0 ${
+                        isSaldoAtOrBelowMin || stockEndurance.statusLevel === 'CRITICAL'
+                          ? 'bg-white/90 text-red-900 border-red-400'
+                          : stockEndurance.statusLevel === 'WARNING'
+                            ? 'bg-amber-50 text-amber-900 border-amber-400'
+                            : 'bg-white/90 text-lime-900 border-lime-400'
+                      }`}
+                    >
+                      ±{stockEndurance.daysOfSupply.toLocaleString('id-ID')} Hr
+                    </span>
+                  )}
+                </div>
+                <div
+                  className={`font-mono-num text-[10.5px] font-semibold ${
+                    isSaldoAtOrBelowMin ? 'text-red-900' : 'text-lime-900'
+                  }`}
+                >
+                  Masuk{' '}
+                  {outgoingStats.totalAllIncomingTons.toLocaleString('id-ID', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  T − Keluar{' '}
+                  {outgoingStats.totalAllOutgoingTons.toLocaleString('id-ID', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  T
+                </div>
+              </div>
             </div>
-            <div className="font-mono-num text-[10.5px] text-slate-500">
-              Masuk {outgoingStats.totalAllIncomingTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T − Keluar {outgoingStats.totalAllOutgoingTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T
-            </div>
-          </div>
-        </div>
+          );
+        })()}
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-sm">
           <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
