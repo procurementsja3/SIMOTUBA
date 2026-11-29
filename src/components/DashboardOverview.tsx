@@ -29,7 +29,9 @@ import {
   X,
   Building2,
   LayoutDashboard,
-  Pencil
+  Pencil,
+  SlidersHorizontal,
+  ShieldAlert
 } from 'lucide-react';
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction, CoalOutgoingRecord, ActiveTab } from '../types/coal';
 import { calculateDuration, getOperationalTimeline } from '../utils/timeUtils';
@@ -39,6 +41,14 @@ import { TransactionTimelineModal } from './TransactionTimelineModal';
 import { CoalReceivingHistoricalSection } from './CoalReceivingHistoricalSection';
 import { SupplierPerformanceChart } from './SupplierPerformanceChart';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
+import {
+  StockSafetyConfig,
+  UsageWindowMode,
+  DEFAULT_STOCK_SAFETY_CONFIG,
+  loadStockSafetyConfig,
+  saveStockSafetyConfig,
+  computeStockEndurance,
+} from '../utils/stockEnduranceUtils';
 
 interface DashboardOverviewProps {
   purchaseOrders: PurchaseOrder[];
@@ -91,6 +101,71 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [kpiScope, setKpiScope] = useState<'TODAY' | 'ALL'>('ALL');
   const [isActivePoDetailOpen, setIsActivePoDetailOpen] = useState<boolean>(false);
   const [activePoFilterMode, setActivePoFilterMode] = useState<'ALL' | 'ACTIVE' | 'ON_PROGRESS'>('ALL');
+
+  // Ketahanan Stok (Days of Supply) & Batas Stok Minimum (Safety Stock)
+  const [stockSafetyConfig, setStockSafetyConfig] = useState<StockSafetyConfig>(() =>
+    loadStockSafetyConfig()
+  );
+  const [isSafetyConfigOpen, setIsSafetyConfigOpen] = useState<boolean>(false);
+  const [draftSafetyStock, setDraftSafetyStock] = useState<string>(() =>
+    String(loadStockSafetyConfig().safetyStockTons)
+  );
+  const [draftWarningDays, setDraftWarningDays] = useState<string>(() =>
+    String(loadStockSafetyConfig().warningDaysThreshold)
+  );
+  const [draftCriticalDays, setDraftCriticalDays] = useState<string>(() =>
+    String(loadStockSafetyConfig().criticalDaysThreshold)
+  );
+  const [draftManualUsage, setDraftManualUsage] = useState<string>(() =>
+    String(loadStockSafetyConfig().manualDailyUsageTons)
+  );
+
+  const handleOpenSafetyConfig = () => {
+    setDraftSafetyStock(String(stockSafetyConfig.safetyStockTons));
+    setDraftWarningDays(String(stockSafetyConfig.warningDaysThreshold));
+    setDraftCriticalDays(String(stockSafetyConfig.criticalDaysThreshold));
+    setDraftManualUsage(String(stockSafetyConfig.manualDailyUsageTons));
+    setIsSafetyConfigOpen((prev) => !prev);
+  };
+
+  const handleSaveSafetyConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    const safetyStockTons = Math.max(0, Number(draftSafetyStock) || 0);
+    const criticalDaysThreshold = Math.max(0, Math.round(Number(draftCriticalDays) || 0));
+    const warningDaysThreshold = Math.max(
+      criticalDaysThreshold + 1,
+      Math.round(Number(draftWarningDays) || DEFAULT_STOCK_SAFETY_CONFIG.warningDaysThreshold)
+    );
+    const manualDailyUsageTons = Math.max(0, Number(draftManualUsage) || 0);
+
+    const nextConfig: StockSafetyConfig = {
+      ...stockSafetyConfig,
+      safetyStockTons,
+      warningDaysThreshold,
+      criticalDaysThreshold,
+      manualDailyUsageTons,
+    };
+    setStockSafetyConfig(nextConfig);
+    saveStockSafetyConfig(nextConfig);
+    setIsSafetyConfigOpen(false);
+  };
+
+  const handleResetSafetyConfig = () => {
+    const resetConfig: StockSafetyConfig = { ...DEFAULT_STOCK_SAFETY_CONFIG };
+    setStockSafetyConfig(resetConfig);
+    saveStockSafetyConfig(resetConfig);
+    setDraftSafetyStock(String(resetConfig.safetyStockTons));
+    setDraftWarningDays(String(resetConfig.warningDaysThreshold));
+    setDraftCriticalDays(String(resetConfig.criticalDaysThreshold));
+    setDraftManualUsage(String(resetConfig.manualDailyUsageTons));
+    setIsSafetyConfigOpen(false);
+  };
+
+  const handleChangeUsageWindow = (mode: UsageWindowMode) => {
+    const nextConfig: StockSafetyConfig = { ...stockSafetyConfig, usageWindow: mode };
+    setStockSafetyConfig(nextConfig);
+    saveStockSafetyConfig(nextConfig);
+  };
 
   const activePoOverview = useMemo(() => {
     const summaries = purchaseOrders
@@ -211,6 +286,25 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       estimatedStockBalanceTons: estimatedStockBalanceKg / 1000,
     };
   }, [coalOutgoing, kpiScope, allCompleted]);
+
+  const remainingActivePoTons = useMemo(() => {
+    const totalRemainingKg = activePoOverview.summaries.reduce(
+      (acc, item) => acc + Math.max(0, item.remainingKg),
+      0
+    );
+    return Number((totalRemainingKg / 1000).toFixed(2));
+  }, [activePoOverview.summaries]);
+
+  const stockEndurance = useMemo(
+    () =>
+      computeStockEndurance(
+        outgoingStats.estimatedStockBalanceTons,
+        coalOutgoing,
+        remainingActivePoTons,
+        stockSafetyConfig
+      ),
+    [outgoingStats.estimatedStockBalanceTons, coalOutgoing, remainingActivePoTons, stockSafetyConfig]
+  );
 
   const validCalorieList = completedToday
     .filter((t) => t.labResults?.calorieGAR && t.labResults.calorieGAR > 0)
@@ -965,8 +1059,23 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             <span className="text-xs font-semibold text-slate-400">Ton</span>
           </div>
           <div className="mt-2 text-[11px] text-slate-400 space-y-0.5">
-            <div className="font-mono-num font-semibold text-slate-700">
-              {outgoingStats.estimatedStockBalanceKg.toLocaleString('id-ID')} Kg
+            <div className="flex items-center justify-between gap-2 font-mono-num">
+              <span className="font-semibold text-slate-700">
+                {outgoingStats.estimatedStockBalanceKg.toLocaleString('id-ID')} Kg
+              </span>
+              {stockEndurance.daysOfSupply !== null && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                    stockEndurance.statusLevel === 'CRITICAL'
+                      ? 'bg-rose-50 text-rose-800 border-rose-300'
+                      : stockEndurance.statusLevel === 'WARNING'
+                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  }`}
+                >
+                  ±{stockEndurance.daysOfSupply.toLocaleString('id-ID')} Hr
+                </span>
+              )}
             </div>
             <div className="font-mono-num text-[10.5px] text-slate-500">
               Masuk {outgoingStats.totalAllIncomingTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T − Keluar {outgoingStats.totalAllOutgoingTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T
@@ -1252,6 +1361,399 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           )}
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* KETAHANAN STOK (DAYS OF SUPPLY) & BATAS STOK MINIMUM (SAFETY STOCK)       */}
+      {/* ========================================================================= */}
+      <div
+        className={`bg-white rounded-xl p-4 sm:p-5 shadow-sm border transition-colors space-y-3.5 ${
+          stockEndurance.statusLevel === 'CRITICAL'
+            ? 'border-rose-400 ring-1 ring-rose-200'
+            : stockEndurance.statusLevel === 'WARNING'
+              ? 'border-amber-400 ring-1 ring-amber-200'
+              : 'border-slate-300'
+        }`}
+      >
+        {/* Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-200">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center border shrink-0 ${
+                stockEndurance.statusLevel === 'CRITICAL'
+                  ? 'bg-rose-50 border-rose-300 text-rose-700'
+                  : stockEndurance.statusLevel === 'WARNING'
+                    ? 'bg-amber-50 border-amber-300 text-amber-700'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-700'
+              }`}
+            >
+              {stockEndurance.statusLevel === 'CRITICAL' || stockEndurance.statusLevel === 'WARNING' ? (
+                <ShieldAlert className="w-4 h-4" />
+              ) : (
+                <ShieldCheck className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-slate-900 tracking-wide">
+                  Ketahanan Stok Batubara (Days of Supply)
+                </h3>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                    stockEndurance.statusLevel === 'CRITICAL'
+                      ? 'bg-rose-50 text-rose-800 border-rose-300'
+                      : stockEndurance.statusLevel === 'WARNING'
+                        ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : stockEndurance.statusLevel === 'NO_USAGE'
+                          ? 'bg-sky-50 text-sky-800 border-sky-300'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                  }`}
+                >
+                  {stockEndurance.statusLabel}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Estimasi hari bertahan berdasarkan Saldo Akhir ÷ rata-rata pemakaian harian & batas stok minimum
+              </p>
+            </div>
+          </div>
+
+          {/* Right Controls: Window Selector + Threshold Settings */}
+          <div className="flex flex-wrap items-center gap-2">
+            {stockEndurance.usageSource !== 'MANUAL' && (
+              <div className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-300 text-[11px]">
+                {(
+                  [
+                    { key: 'ALL', label: 'Semua' },
+                    { key: '7D', label: '7 Hr' },
+                    { key: '30D', label: '30 Hr' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => handleChangeUsageWindow(opt.key)}
+                    className={`px-2 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                      stockSafetyConfig.usageWindow === opt.key
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleOpenSafetyConfig}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                isSafetyConfigOpen
+                  ? 'bg-amber-50 text-amber-900 border-amber-400'
+                  : 'bg-white text-slate-700 border-slate-300 hover:border-amber-400 hover:text-slate-900'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-amber-600" />
+              <span>Atur Batas Aman</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Settings Form (Collapsible) */}
+        {isSafetyConfigOpen && (
+          <form
+            onSubmit={handleSaveSafetyConfig}
+            className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Batas Stok Minimum (Ton)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={draftSafetyStock}
+                  onChange={(e) => setDraftSafetyStock(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono-num text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Ambang Waspada / Reorder (Hari)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={draftWarningDays}
+                  onChange={(e) => setDraftWarningDays(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono-num text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Ambang Kritis (Hari)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={draftCriticalDays}
+                  onChange={(e) => setDraftCriticalDays(e.target.value)}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono-num text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Estimasi Pemakaian (Ton/Hari)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  value={draftManualUsage}
+                  onChange={(e) => setDraftManualUsage(e.target.value)}
+                  placeholder="0 = Otomatis dari pengeluaran"
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono-num text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                />
+                <span className="text-[10px] text-slate-500 block mt-0.5">
+                  Isi 0 untuk hitung otomatis dari data Pengeluaran
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleResetSafetyConfig}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 transition-colors cursor-pointer"
+              >
+                Reset Default
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsSafetyConfigOpen(false)}
+                className="px-3 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors cursor-pointer"
+              >
+                Simpan Pengaturan
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* 4 Key Endurance Metrics */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Metric 1: Days of Supply */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+              <span>Estimasi Bertahan</span>
+              <Clock className="w-3.5 h-3.5 text-amber-600" />
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span
+                className={`text-2xl font-black font-mono-num ${
+                  stockEndurance.statusLevel === 'CRITICAL'
+                    ? 'text-rose-700'
+                    : stockEndurance.statusLevel === 'WARNING'
+                      ? 'text-amber-700'
+                      : stockEndurance.daysOfSupply !== null
+                        ? 'text-emerald-700'
+                        : 'text-slate-500'
+                }`}
+              >
+                {stockEndurance.daysOfSupply !== null
+                  ? stockEndurance.daysOfSupply.toLocaleString('id-ID', {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })
+                  : '—'}
+              </span>
+              <span className="text-xs font-bold text-slate-600">Hari</span>
+            </div>
+            <div className="mt-1.5 text-[10.5px] text-slate-600">
+              {stockEndurance.estimatedDepletionDateLabel ? (
+                <span>
+                  Estimasi habis:{' '}
+                  <strong className="font-mono-num text-slate-900">
+                    {stockEndurance.estimatedDepletionDateLabel}
+                  </strong>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('coal-outgoing')}
+                  className="text-sky-700 hover:text-sky-900 font-semibold underline cursor-pointer"
+                >
+                  Catat pengeluaran / isi estimasi →
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Metric 2: Average Daily Usage */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+              <span>Rata-Rata Pemakaian</span>
+              <Activity className="w-3.5 h-3.5 text-sky-600" />
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-black font-mono-num text-slate-900">
+                {stockEndurance.avgDailyUsageTons > 0
+                  ? stockEndurance.avgDailyUsageTons.toLocaleString('id-ID', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })
+                  : '0,00'}
+              </span>
+              <span className="text-xs font-bold text-slate-600">Ton/Hr</span>
+            </div>
+            <div className="mt-1.5 text-[10.5px] text-slate-600">
+              {stockEndurance.usageSource === 'MANUAL' ? (
+                <span className="text-amber-800 font-semibold">
+                  Menggunakan estimasi manual
+                </span>
+              ) : stockEndurance.usageSource === 'ACTUAL' ? (
+                <span>
+                  Dari <strong className="font-mono-num text-slate-900">{stockEndurance.activeUsageDaysCount}</strong> hari aktif
+                  {stockEndurance.windowFallbackUsed ? ' (semua data)' : ''}
+                </span>
+              ) : (
+                <span>Belum ada catatan pengeluaran</span>
+              )}
+            </div>
+          </div>
+
+          {/* Metric 3: Saldo vs Safety Stock Gauge */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+              <span>Stok vs Batas Min</span>
+              <span className="font-mono-num text-[10.5px] font-bold text-slate-700">
+                Min {stockEndurance.safetyStockTons.toLocaleString('id-ID')} T
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-xl font-black font-mono-num text-slate-900">
+                {stockEndurance.currentStockTons.toLocaleString('id-ID', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+              <span className="text-xs font-bold text-slate-600">Ton</span>
+            </div>
+            {/* Visual Gauge Bar with Safety Threshold Marker */}
+            <div className="relative w-full h-2 rounded-full bg-slate-200 mt-2 overflow-visible">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  stockEndurance.statusLevel === 'CRITICAL'
+                    ? 'bg-rose-600'
+                    : stockEndurance.statusLevel === 'WARNING'
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-600'
+                }`}
+                style={{ width: `${stockEndurance.stockRatioPct}%` }}
+              />
+              {stockEndurance.safetyMarkerPct > 0 && (
+                <div
+                  className="absolute -top-0.5 bottom-0 w-0.5 h-3 bg-slate-900 rounded-full"
+                  style={{ left: `${stockEndurance.safetyMarkerPct}%` }}
+                  title={`Batas Minimum: ${stockEndurance.safetyStockTons.toLocaleString('id-ID')} Ton`}
+                />
+              )}
+            </div>
+            <div className="mt-1.5 text-[10.5px] font-mono-num font-semibold">
+              {stockEndurance.diffFromSafetyTons >= 0 ? (
+                <span className="text-emerald-700">
+                  +{stockEndurance.diffFromSafetyTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} T di atas batas min
+                </span>
+              ) : (
+                <span className="text-rose-700">
+                  {stockEndurance.diffFromSafetyTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} T di bawah batas min
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Metric 4: Active PO Buffer Projection */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
+              <span>Sisa Kuota PO Aktif</span>
+              <Warehouse className="w-3.5 h-3.5 text-amber-600" />
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-xl font-black font-mono-num text-amber-800">
+                +{stockEndurance.remainingActivePoTons.toLocaleString('id-ID', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+              <span className="text-xs font-bold text-slate-600">Ton</span>
+            </div>
+            <div className="mt-1.5 text-[10.5px] text-slate-600 flex items-center justify-between gap-2">
+              {stockEndurance.projectedDaysWithActivePo !== null ? (
+                <span>
+                  Total + PO:{' '}
+                  <strong className="font-mono-num text-slate-900">
+                    ±{stockEndurance.projectedDaysWithActivePo.toLocaleString('id-ID', {
+                      minimumFractionDigits: 1,
+                      maximumFractionDigits: 1,
+                    })}{' '}
+                    Hari
+                  </strong>
+                </span>
+              ) : (
+                <span>Dari {activePoOverview.activeCount} PO aktif</span>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('po')}
+                className="text-amber-800 hover:text-amber-950 font-bold underline cursor-pointer shrink-0"
+              >
+                Menu PO →
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Actionable Reorder / Critical Alert Strip */}
+        {stockEndurance.alertMessage && (
+          <div
+            className={`rounded-lg px-3.5 py-2.5 border flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+              stockEndurance.statusLevel === 'CRITICAL'
+                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                : 'bg-amber-50 border-amber-300 text-amber-900'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle
+                className={`w-4 h-4 shrink-0 ${
+                  stockEndurance.statusLevel === 'CRITICAL' ? 'text-rose-700' : 'text-amber-700'
+                }`}
+              />
+              <span className="font-semibold leading-snug">{stockEndurance.alertMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('po')}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+                stockEndurance.statusLevel === 'CRITICAL'
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                  : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+              }`}
+            >
+              <span>Buka Purchase Order</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* ========================================================================= */}
       {/* NOTIFIKASI PERINGATAN: JADWAL KIRIMAN BELUM ADA KEDATANGAN DI POS SECURITY */}
