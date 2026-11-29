@@ -37,6 +37,11 @@ interface HistoricalGroup {
   avgTotalMoisture: number | null;
   avgShrinkagePct: number | null;
   primarySupplier: string;
+  vendors: Array<{
+    vendorName: string;
+    truckCount: number;
+    nettoTons: number;
+  }>;
   isCurrent?: boolean;
 }
 
@@ -267,20 +272,29 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
             ? Number((validShrink.reduce((a, b) => a + b, 0) / validShrink.length).toFixed(2))
             : null;
 
-      // Primary supplier in this group
-      const supplierCounts = new Map<string, number>();
+      // Primary supplier & per-vendor breakdown in this group
+      const vendorStatsMap = new Map<
+        string,
+        { vendorName: string; truckCount: number; nettoTons: number }
+      >();
       g.txs.forEach((t) => {
-        const name = t.supplierName || 'Tidak Disebutkan';
-        supplierCounts.set(name, (supplierCounts.get(name) || 0) + 1);
+        const name = normalizeSupplierName(t.supplierName) || 'Tidak Disebutkan';
+        const key = name.toUpperCase();
+        const existing = vendorStatsMap.get(key) || {
+          vendorName: name,
+          truckCount: 0,
+          nettoTons: 0,
+        };
+        existing.truckCount += 1;
+        existing.nettoTons = Number((existing.nettoTons + getTransactionNettoTon(t)).toFixed(2));
+        vendorStatsMap.set(key, existing);
       });
-      let primarySupplier = '-';
-      let maxCnt = 0;
-      supplierCounts.forEach((count, name) => {
-        if (count > maxCnt) {
-          maxCnt = count;
-          primarySupplier = name;
-        }
+      const vendors = Array.from(vendorStatsMap.values()).sort((a, b) => {
+        if (b.truckCount !== a.truckCount) return b.truckCount - a.truckCount;
+        if (b.nettoTons !== a.nettoTons) return b.nettoTons - a.nettoTons;
+        return a.vendorName.localeCompare(b.vendorName);
       });
+      const primarySupplier = vendors.length > 0 ? vendors[0].vendorName : '-';
 
       // Check if this group represents the current period
       let isCurrent = false;
@@ -308,6 +322,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
         avgTotalMoisture,
         avgShrinkagePct,
         primarySupplier,
+        vendors,
         isCurrent,
       };
     });
@@ -910,7 +925,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
             </div>
 
             {/* Dynamic Bar Chart Visualization */}
-            <div className="pt-20 pb-2 overflow-x-auto">
+            <div className="pt-36 pb-2 overflow-x-auto">
               <div className="min-w-[420px] flex items-end gap-3 sm:gap-4 h-52 px-4 border-b border-slate-300">
                 {historicalData.map((item, idx) => {
                   const actualHeightPct = Math.round((item.nettoTons / maxTon) * 100);
@@ -927,7 +942,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                     <div key={item.id} className="flex-1 flex flex-col items-center justify-end h-full group relative">
                       {/* Tooltip on hover */}
                       <div
-                        className={`absolute bottom-full mb-2 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-center pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-1.5 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-0.5`}
+                        className={`absolute bottom-full mb-2 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
                       >
                         <span className="font-bold text-amber-800 leading-tight">{item.label}</span>
                         <span className="font-mono-num font-bold text-slate-900 leading-tight">
@@ -936,6 +951,29 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                         <span className="text-[10px] font-medium text-slate-600 leading-tight">
                           Target: {item.targetTons.toLocaleString('id-ID')} Ton
                         </span>
+                        {item.vendors.length > 0 && (
+                          <div className="w-full pt-1 mt-0.5 border-t border-slate-200 space-y-0.5">
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 block">
+                              Vendor ({item.vendors.length}):
+                            </span>
+                            {item.vendors.slice(0, 4).map((v) => (
+                              <div
+                                key={v.vendorName}
+                                className="flex items-center justify-between gap-3 text-[10px] leading-tight"
+                              >
+                                <span className="font-semibold text-slate-800">{v.vendorName}</span>
+                                <span className="font-mono-num font-bold text-amber-800">
+                                  {v.nettoTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T ({v.truckCount} rit)
+                                </span>
+                              </div>
+                            ))}
+                            {item.vendors.length > 4 && (
+                              <span className="text-[9px] text-slate-500 italic block">
+                                +{item.vendors.length - 4} vendor lainnya
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       {/* Dual Bar Container: Target Behind, Actual in Front */}
