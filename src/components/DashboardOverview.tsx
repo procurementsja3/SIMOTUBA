@@ -1632,54 +1632,112 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
 
           {/* Metric 3: Saldo vs Safety Stock Gauge */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
-              <span>Stok vs Batas Min</span>
-              <span className="font-mono-num text-[10.5px] font-bold text-slate-700">
-                Min {stockEndurance.safetyStockTons.toLocaleString('id-ID')} T
-              </span>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono-num text-slate-900">
-                {stockEndurance.currentStockTons.toLocaleString('id-ID', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </span>
-              <span className="text-xs font-bold text-slate-600">Ton</span>
-            </div>
-            {/* Visual Gauge Bar with Safety Threshold Marker */}
-            <div className="relative w-full h-2 rounded-full bg-slate-200 mt-2 overflow-visible">
+          {(() => {
+            const isAtOrBelowMinStock =
+              stockEndurance.currentStockTons <= 0 ||
+              (stockEndurance.safetyStockTons > 0 &&
+                stockEndurance.currentStockTons <= stockEndurance.safetyStockTons);
+
+            return (
               <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  stockEndurance.statusLevel === 'CRITICAL'
-                    ? 'bg-rose-600'
-                    : stockEndurance.statusLevel === 'WARNING'
-                      ? 'bg-amber-500'
-                      : 'bg-emerald-600'
+                className={`rounded-xl p-3.5 transition-all ${
+                  isAtOrBelowMinStock
+                    ? 'bg-red-200 border-2 border-red-500 shadow-md shadow-red-200/90'
+                    : 'bg-lime-200/85 border-2 border-lime-500 shadow-sm shadow-lime-200/80'
                 }`}
-                style={{ width: `${stockEndurance.stockRatioPct}%` }}
-              />
-              {stockEndurance.safetyMarkerPct > 0 && (
+              >
                 <div
-                  className="absolute -top-0.5 bottom-0 w-0.5 h-3 bg-slate-900 rounded-full"
-                  style={{ left: `${stockEndurance.safetyMarkerPct}%` }}
-                  title={`Batas Minimum: ${stockEndurance.safetyStockTons.toLocaleString('id-ID')} Ton`}
-                />
-              )}
-            </div>
-            <div className="mt-1.5 text-[10.5px] font-mono-num font-semibold">
-              {stockEndurance.diffFromSafetyTons >= 0 ? (
-                <span className="text-emerald-700">
-                  +{stockEndurance.diffFromSafetyTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} T di atas batas min
-                </span>
-              ) : (
-                <span className="text-rose-700">
-                  {stockEndurance.diffFromSafetyTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} T di bawah batas min
-                </span>
-              )}
-            </div>
-          </div>
+                  className={`flex items-center justify-between text-[11px] font-bold mb-1 ${
+                    isAtOrBelowMinStock ? 'text-red-900' : 'text-lime-900'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    {isAtOrBelowMinStock ? (
+                      <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-85" />
+                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600" />
+                      </span>
+                    ) : (
+                      <span
+                        className="inline-flex h-2 w-2 rounded-full bg-lime-600 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>Stok vs Batas Min</span>
+                  </span>
+                  <span
+                    className={`font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded border ${
+                      isAtOrBelowMinStock
+                        ? 'bg-white/90 text-red-900 border-red-400'
+                        : 'bg-white/90 text-lime-900 border-lime-400'
+                    }`}
+                  >
+                    Min {stockEndurance.safetyStockTons.toLocaleString('id-ID')} T
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span
+                    className={`text-xl font-black font-mono-num ${
+                      isAtOrBelowMinStock ? 'text-red-950' : 'text-lime-950'
+                    }`}
+                  >
+                    {stockEndurance.currentStockTons.toLocaleString('id-ID', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                  <span
+                    className={`text-xs font-bold ${
+                      isAtOrBelowMinStock ? 'text-red-900' : 'text-lime-900'
+                    }`}
+                  >
+                    Ton
+                  </span>
+                </div>
+                {/* Visual Gauge Bar with Safety Threshold Marker */}
+                <div
+                  className={`relative w-full h-2.5 rounded-full mt-2 overflow-visible ${
+                    isAtOrBelowMinStock
+                      ? 'bg-white/85 border border-red-300'
+                      : 'bg-white/85 border border-lime-400'
+                  }`}
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      isAtOrBelowMinStock || stockEndurance.statusLevel === 'CRITICAL'
+                        ? 'bg-red-600'
+                        : stockEndurance.statusLevel === 'WARNING'
+                          ? 'bg-amber-500'
+                          : 'bg-lime-600'
+                    }`}
+                    style={{ width: `${stockEndurance.stockRatioPct}%` }}
+                  />
+                  {stockEndurance.safetyMarkerPct > 0 && (
+                    <div
+                      className={`absolute -top-0.5 bottom-0 w-0.5 h-3.5 rounded-full ${
+                        isAtOrBelowMinStock ? 'bg-red-950' : 'bg-lime-950'
+                      }`}
+                      style={{ left: `${stockEndurance.safetyMarkerPct}%` }}
+                      title={`Batas Minimum: ${stockEndurance.safetyStockTons.toLocaleString('id-ID')} Ton`}
+                    />
+                  )}
+                </div>
+                <div className="mt-1.5 text-[10.5px] font-mono-num font-bold">
+                  {isAtOrBelowMinStock ? (
+                    <span className="text-red-950">
+                      {stockEndurance.diffFromSafetyTons < 0
+                        ? `${stockEndurance.diffFromSafetyTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} T di bawah batas min`
+                        : 'Tepat di batas minimum stok'}
+                    </span>
+                  ) : (
+                    <span className="text-lime-950">
+                      +{stockEndurance.diffFromSafetyTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} T di atas batas min
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Metric 4: Active PO Buffer Projection */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
@@ -1725,16 +1783,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         {/* Actionable Reorder / Critical Alert Strip */}
         {stockEndurance.alertMessage && (
           <div
-            className={`rounded-lg px-3.5 py-2.5 border flex flex-wrap items-center justify-between gap-2.5 text-xs ${
+            className={`rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs ${
               stockEndurance.statusLevel === 'CRITICAL'
-                ? 'bg-rose-50 border-rose-300 text-rose-900'
-                : 'bg-amber-50 border-amber-300 text-amber-900'
+                ? 'bg-red-100 border-2 border-red-500 text-red-950'
+                : 'bg-amber-50 border border-amber-300 text-amber-900'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle
                 className={`w-4 h-4 shrink-0 ${
-                  stockEndurance.statusLevel === 'CRITICAL' ? 'text-rose-700' : 'text-amber-700'
+                  stockEndurance.statusLevel === 'CRITICAL' ? 'text-red-600' : 'text-amber-700'
                 }`}
               />
               <span className="font-semibold leading-snug">{stockEndurance.alertMessage}</span>
