@@ -934,11 +934,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </h2>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700 font-semibold">
             <Filter className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            <span>Periode Ringkasan KPI:</span>
+            <span>Periode Ringkasan :</span>
             <span className="text-[11px] font-normal text-slate-500">
-              {kpiScope === 'TODAY'
-                ? `Menampilkan transaksi selesai pada tanggal ${new Date().toLocaleDateString('id-ID')}`
-                : `Menampilkan seluruh ${allCompleted.length} transaksi selesai kumulatif`}
+              Data alur dan all proses transaksi Batubara
             </span>
           </div>
         </div>

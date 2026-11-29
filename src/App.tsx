@@ -16,6 +16,7 @@ import { CoalOutgoingOperational } from './components/CoalOutgoingOperational';
 import { GoogleSheetSyncModal } from './components/GoogleSheetSyncModal';
 import { PrintableTicketModal } from './components/PrintableTicketModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { OperationalPicChatWidget } from './components/OperationalPicChatWidget';
 import {
   SheetMutationConfirmModal,
   SheetMutationConfirmRequest,
@@ -2550,7 +2551,7 @@ export default function App() {
     <div className="flex h-screen overflow-hidden font-sans selection:bg-amber-500 selection:text-slate-950 bg-slate-100 text-slate-900 light-mode">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-amber-500 text-slate-950 px-4 py-2.5 rounded-lg shadow-xl font-bold text-xs flex items-center gap-2 border border-amber-400">
+        <div className="fixed top-20 right-5 z-50 bg-amber-500 text-slate-950 px-4 py-2.5 rounded-lg shadow-xl font-bold text-xs flex items-center gap-2 border border-amber-400">
           <span>{toastMessage}</span>
         </div>
       )}
@@ -2582,6 +2583,11 @@ export default function App() {
           pendingSheetSync={hasPendingSheetChanges}
           onOpenSheetsHub={() => setActiveTab('googlesheet')}
           isAdminUser={isAdminUser}
+          purchaseOrders={purchaseOrders}
+          schedules={schedules}
+          transactions={transactions}
+          coalOutgoing={coalOutgoing}
+          onNavigate={handleNavigateWithFilter}
         />
 
         {/* Main Viewport Container */}
@@ -2911,6 +2917,14 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Floating Bottom-Right Chat Popup for Operational Receiving PICs */}
+      <OperationalPicChatWidget
+        transactions={transactions}
+        purchaseOrders={purchaseOrders}
+        defaultSenderName={firebaseUser?.displayName || firebaseUser?.email?.split('@')[0]}
+        onNavigate={handleNavigateWithFilter}
+      />
     </div>
   );
 }

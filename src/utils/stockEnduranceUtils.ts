@@ -56,6 +56,7 @@ export function loadStockSafetyConfig(): StockSafetyConfig {
 export function saveStockSafetyConfig(config: StockSafetyConfig): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    window.dispatchEvent(new Event('simotuba_stock_safety_config_updated'));
   } catch {
     // Ignore storage quota / privacy mode errors
   }
