@@ -16,6 +16,7 @@ import { CoalOutgoingOperational } from './components/CoalOutgoingOperational';
 import { GoogleSheetSyncModal } from './components/GoogleSheetSyncModal';
 import { PrintableTicketModal } from './components/PrintableTicketModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { OperationalPicChatWidget } from './components/OperationalPicChatWidget';
 import {
   SheetMutationConfirmModal,
   SheetMutationConfirmRequest,
@@ -27,6 +28,11 @@ import {
   normalizeSchedulesSupplier,
   normalizeTransactionsSupplier,
 } from './utils/supplierUtils';
+import {
+  sanitizePurchaseOrdersForRemovedPo,
+  sanitizeSchedulesForRemovedPo,
+  sanitizeTransactionsForRemovedPo,
+} from './utils/poCleanupUtils';
 import {
   googleSheetService,
   sheetsApiService,
@@ -264,9 +270,16 @@ export default function App() {
             (a, b) => new Date(b.gateInTime || 0).getTime() - new Date(a.gateInTime || 0).getTime()
           );
 
-        const cloudPoNorm = normalizePurchaseOrdersSupplier(cloud.purchaseOrders);
-        const cloudSchNorm = normalizeSchedulesSupplier(cloud.schedules);
-        const cloudTxNorm = normalizeTransactionsSupplier(cloud.transactions);
+        const cloudTxClean = sanitizeTransactionsForRemovedPo(cloud.transactions);
+        const cloudSchClean = sanitizeSchedulesForRemovedPo(cloud.schedules);
+        const cloudPoClean = sanitizePurchaseOrdersForRemovedPo(
+          cloud.purchaseOrders,
+          cloudTxClean.items
+        );
+
+        const cloudPoNorm = normalizePurchaseOrdersSupplier(cloudPoClean.items);
+        const cloudSchNorm = normalizeSchedulesSupplier(cloudSchClean.items);
+        const cloudTxNorm = normalizeTransactionsSupplier(cloudTxClean.items);
 
         const poMerge = storageService.mergeCloudCollection('po', cloudPoNorm.items, latestLocalPos);
         const schMerge = storageService.mergeCloudCollection('schedule', cloudSchNorm.items, latestLocalSchs);
@@ -293,6 +306,15 @@ export default function App() {
         if (cloudTxNorm.changedIds.length > 0) {
           storageService.markLocalUpserts('transaction', cloudTxNorm.changedIds);
         }
+        if (cloudPoClean.removedIds.length > 0) {
+          storageService.markLocalDeletes('po', cloudPoClean.removedIds);
+        }
+        if (cloudSchClean.removedIds.length > 0) {
+          storageService.markLocalDeletes('schedule', cloudSchClean.removedIds);
+        }
+        if (cloudTxClean.removedIds.length > 0) {
+          storageService.markLocalDeletes('transaction', cloudTxClean.removedIds);
+        }
 
         if (isDisposed) return;
 
@@ -302,7 +324,9 @@ export default function App() {
         unsubscribeFirestore = simotubaFirestoreService.subscribeAll({
           onPurchaseOrders: (nextPos) => {
             const latestLocal = storageService.getPurchaseOrders();
-            const norm = normalizePurchaseOrdersSupplier(nextPos);
+            const latestTxs = storageService.getTransactions();
+            const cleaned = sanitizePurchaseOrdersForRemovedPo(nextPos, latestTxs);
+            const norm = normalizePurchaseOrdersSupplier(cleaned.items);
             const { merged } = storageService.mergeCloudCollection('po', norm.items, latestLocal);
             const sorted = sortPos(merged);
             setPurchaseOrders(sorted);
@@ -310,7 +334,8 @@ export default function App() {
           },
           onSchedules: (nextSchs) => {
             const latestLocal = storageService.getSchedules();
-            const norm = normalizeSchedulesSupplier(nextSchs);
+            const cleaned = sanitizeSchedulesForRemovedPo(nextSchs);
+            const norm = normalizeSchedulesSupplier(cleaned.items);
             const { merged } = storageService.mergeCloudCollection('schedule', norm.items, latestLocal);
             const sorted = sortSchedules(merged);
             setSchedules(sorted);
@@ -318,7 +343,8 @@ export default function App() {
           },
           onTransactions: (nextTxs) => {
             const latestLocal = storageService.getTransactions();
-            const norm = normalizeTransactionsSupplier(nextTxs);
+            const cleaned = sanitizeTransactionsForRemovedPo(nextTxs);
+            const norm = normalizeTransactionsSupplier(cleaned.items);
             const { merged } = storageService.mergeCloudCollection('transaction', norm.items, latestLocal);
             const sorted = sortTransactions(merged);
             setTransactions(sorted);
@@ -2525,7 +2551,7 @@ export default function App() {
     <div className="flex h-screen overflow-hidden font-sans selection:bg-amber-500 selection:text-slate-950 bg-slate-100 text-slate-900 light-mode">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 bg-amber-500 text-slate-950 px-4 py-2.5 rounded-lg shadow-xl font-bold text-xs flex items-center gap-2 border border-amber-400">
+        <div className="fixed top-20 right-5 z-50 bg-amber-500 text-slate-950 px-4 py-2.5 rounded-lg shadow-xl font-bold text-xs flex items-center gap-2 border border-amber-400">
           <span>{toastMessage}</span>
         </div>
       )}
@@ -2557,6 +2583,11 @@ export default function App() {
           pendingSheetSync={hasPendingSheetChanges}
           onOpenSheetsHub={() => setActiveTab('googlesheet')}
           isAdminUser={isAdminUser}
+          purchaseOrders={purchaseOrders}
+          schedules={schedules}
+          transactions={transactions}
+          coalOutgoing={coalOutgoing}
+          onNavigate={handleNavigateWithFilter}
         />
 
         {/* Main Viewport Container */}
@@ -2886,6 +2917,14 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Floating Bottom-Right Chat Popup for Operational Receiving PICs */}
+      <OperationalPicChatWidget
+        transactions={transactions}
+        purchaseOrders={purchaseOrders}
+        defaultSenderName={firebaseUser?.displayName || firebaseUser?.email?.split('@')[0]}
+        onNavigate={handleNavigateWithFilter}
+      />
     </div>
   );
 }

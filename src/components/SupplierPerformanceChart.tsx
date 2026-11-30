@@ -15,23 +15,8 @@ interface SupplierPerformanceChartProps {
   purchaseOrders: PurchaseOrder[];
 }
 
-type ChartMode = 'SUPPLIER' | 'AVG_DELIVERY' | 'AVG_TIMELINE';
+type ChartMode = 'AVG_DELIVERY' | 'AVG_TIMELINE';
 type PeriodGranularity = 'MINGGUAN' | 'BULANAN' | 'TAHUNAN';
-
-interface SupplierPerformanceItem {
-  key: string;
-  supplierName: string;
-  nettoTons: number;
-  targetTons: number;
-  achievementPct: number;
-  truckCount: number;
-  poCount: number;
-  avgShrinkagePct: number | null;
-  isTopPerformer: boolean;
-  thisWeekTruckCount: number;
-  thisWeekNettoTons: number;
-  isActiveThisWeek: boolean;
-}
 
 interface DeliverySupplierBreakdown {
   key: string;
@@ -209,7 +194,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
   transactions,
   purchaseOrders,
 }) => {
-  const [chartMode, setChartMode] = useState<ChartMode>('SUPPLIER');
+  const [chartMode, setChartMode] = useState<ChartMode>('AVG_DELIVERY');
   const [periodType, setPeriodType] = useState<PeriodGranularity>('MINGGUAN');
   const [supplierFilter, setSupplierFilter] = useState<string>('ALL');
 
@@ -229,128 +214,6 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
     const target = supplierFilter.trim().toLowerCase();
     return transactions.filter((tx) => (tx.supplierName || '').trim().toLowerCase() === target);
   }, [transactions, supplierFilter]);
-
-  // =========================================================================
-  // MODE 1: PERFORMA SUPPLIER (Realisasi Tonase Netto vs Target Kuota PO)
-  // =========================================================================
-  const supplierData: SupplierPerformanceItem[] = useMemo(() => {
-    const currentWeekKey = getPeriodBucketMeta(new Date(), 'MINGGUAN').key;
-    const map = new Map<
-      string,
-      {
-        supplierName: string;
-        nettoTons: number;
-        targetTons: number;
-        truckCount: number;
-        poCount: number;
-        shrinkageSum: number;
-        shrinkageCount: number;
-        thisWeekTruckCount: number;
-        thisWeekNettoTons: number;
-        activeInTerminalCount: number;
-      }
-    >();
-
-    const ensureEntry = (rawName: string) => {
-      const cleanName = rawName.trim();
-      const key = cleanName.toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, {
-          supplierName: cleanName,
-          nettoTons: 0,
-          targetTons: 0,
-          truckCount: 0,
-          poCount: 0,
-          shrinkageSum: 0,
-          shrinkageCount: 0,
-          thisWeekTruckCount: 0,
-          thisWeekNettoTons: 0,
-          activeInTerminalCount: 0,
-        });
-      }
-      return map.get(key)!;
-    };
-
-    purchaseOrders.forEach((po) => {
-      const name = (po.supplierName || '').trim();
-      if (!name) return;
-      const entry = ensureEntry(name);
-      entry.poCount += 1;
-      entry.targetTons += Number(po.targetTonnage || 0) / 1000;
-    });
-
-    transactions.forEach((tx) => {
-      if (tx.status === 'REJECTED') return;
-      const name = (tx.supplierName || '').trim();
-      if (!name) return;
-      const netto = getTransactionNettoTon(tx);
-      const isInTerminal = tx.status !== 'COMPLETED';
-      if (tx.status !== 'COMPLETED' && netto <= 0) {
-        // Still track if actively in terminal this week
-        const dtActive = getTransactionDate(tx);
-        if (dtActive && getPeriodBucketMeta(dtActive, 'MINGGUAN').key === currentWeekKey) {
-          const entry = ensureEntry(name);
-          entry.activeInTerminalCount += 1;
-        }
-        return;
-      }
-
-      const entry = ensureEntry(name);
-      entry.nettoTons += netto;
-      entry.truckCount += 1;
-      if (isInTerminal) {
-        entry.activeInTerminalCount += 1;
-      }
-      const dt = getTransactionDate(tx);
-      if (dt && getPeriodBucketMeta(dt, 'MINGGUAN').key === currentWeekKey) {
-        entry.thisWeekTruckCount += 1;
-        entry.thisWeekNettoTons += netto;
-      }
-      if (typeof tx.shrinkagePercentage === 'number' && !Number.isNaN(tx.shrinkagePercentage)) {
-        entry.shrinkageSum += tx.shrinkagePercentage;
-        entry.shrinkageCount += 1;
-      }
-    });
-
-    const list = Array.from(map.entries())
-      .map(([key, item]) => {
-        const achievementPct = item.targetTons > 0 ? (item.nettoTons / item.targetTons) * 100 : 0;
-        const avgShrinkagePct =
-          item.shrinkageCount > 0 ? item.shrinkageSum / item.shrinkageCount : null;
-        return {
-          key,
-          supplierName: item.supplierName,
-          nettoTons: item.nettoTons,
-          targetTons: item.targetTons,
-          achievementPct,
-          truckCount: item.truckCount,
-          poCount: item.poCount,
-          avgShrinkagePct,
-          isTopPerformer: false,
-          thisWeekTruckCount: item.thisWeekTruckCount,
-          thisWeekNettoTons: item.thisWeekNettoTons,
-          isActiveThisWeek: item.thisWeekTruckCount > 0 || item.activeInTerminalCount > 0,
-        };
-      })
-      .sort((a, b) => {
-        if (b.nettoTons !== a.nettoTons) return b.nettoTons - a.nettoTons;
-        return b.targetTons - a.targetTons;
-      });
-
-    if (list.length > 0 && list[0].nettoTons > 0) {
-      list[0].isTopPerformer = true;
-    }
-
-    return list;
-  }, [transactions, purchaseOrders]);
-
-  const maxSupplierTon = useMemo(() => {
-    const peak = supplierData.reduce(
-      (max, item) => Math.max(max, item.nettoTons, item.targetTons),
-      0
-    );
-    return peak > 0 ? peak : 100;
-  }, [supplierData]);
 
   // =========================================================================
   // MODE 2: GRAFIK RATA-RATA PENGIRIMAN (Mingguan / Bulanan / Tahunan)
@@ -778,11 +641,9 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
         : 'Per Tahun';
 
   const activeTitle =
-    chartMode === 'SUPPLIER'
-      ? 'Grafik Performa Supplier Batubara'
-      : chartMode === 'AVG_DELIVERY'
-        ? `Grafik Rata-Rata Pengiriman (${periodSuffixLabel})`
-        : `Grafik Rata-Rata Timeline Bongkar (${periodSuffixLabel})`;
+    chartMode === 'AVG_DELIVERY'
+      ? `Grafik Rata-Rata Pengiriman (${periodSuffixLabel})`
+      : `Grafik Rata-Rata Timeline Bongkar (${periodSuffixLabel})`;
 
   return (
     <div className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs space-y-4">
@@ -793,36 +654,16 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
             {activeTitle}
           </h4>
-          {chartMode === 'SUPPLIER' && supplierData.length > 0 && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-700 font-mono-num">
-              <Building2 className="w-3 h-3 text-amber-600" />
-              {supplierData.length} Supplier
-            </span>
-          )}
-          {chartMode !== 'SUPPLIER' && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
-              <Building2 className="w-3 h-3 text-amber-600 shrink-0" />
-              {supplierFilter !== 'ALL'
-                ? supplierFilter
-                : `${chartMode === 'AVG_DELIVERY' ? deliveryBySupplier.length : timelineBySupplier.length} Supplier`}
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
+            <Building2 className="w-3 h-3 text-amber-600 shrink-0" />
+            {supplierFilter !== 'ALL'
+              ? supplierFilter
+              : `${chartMode === 'AVG_DELIVERY' ? deliveryBySupplier.length : timelineBySupplier.length} Supplier`}
+          </span>
         </div>
 
-        {/* Mode Switcher Tabs (3 Opsi dalam 1 Grafik) */}
+        {/* Mode Switcher Tabs (2 Opsi dalam 1 Grafik) */}
         <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-300 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setChartMode('SUPPLIER')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
-              chartMode === 'SUPPLIER'
-                ? 'bg-amber-500 text-slate-950 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5 shrink-0" />
-            <span>Performa Supplier</span>
-          </button>
           <button
             type="button"
             onClick={() => setChartMode('AVG_DELIVERY')}
@@ -852,72 +693,50 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
 
       {/* Sub-Controls Row: Period Filter (Mingguan/Bulanan/Tahunan) + Supplier Filter + Legend */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {chartMode !== 'SUPPLIER' ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Period Selector */}
-            <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-300 text-[11px]">
-              <span className="px-1.5 text-slate-500 font-semibold flex items-center gap-1">
-                <Calendar className="w-3 h-3 text-amber-600" />
-                Periode:
-              </span>
-              {(['MINGGUAN', 'BULANAN', 'TAHUNAN'] as PeriodGranularity[]).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPeriodType(p)}
-                  className={`px-2.5 py-1 rounded font-bold transition-colors cursor-pointer ${
-                    periodType === p
-                      ? 'bg-slate-900 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {p === 'MINGGUAN' ? 'Mingguan' : p === 'BULANAN' ? 'Bulanan' : 'Tahunan'}
-                </button>
-              ))}
-            </div>
-
-            {/* Optional Supplier Filter for Average Delivery & Average Timeline */}
-            <div className="relative flex items-center">
-              <Building2 className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 pointer-events-none" />
-              <select
-                aria-label="Filter Supplier Grafik"
-                value={supplierFilter}
-                onChange={(e) => setSupplierFilter(e.target.value)}
-                className="bg-white border border-slate-300 hover:border-amber-500 focus:border-amber-500 rounded-lg pl-8 pr-6 py-1.5 text-[11px] font-semibold text-slate-800 focus:outline-none shadow-2xs cursor-pointer max-w-[230px]"
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Period Selector */}
+          <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-300 text-[11px]">
+            <span className="px-1.5 text-slate-500 font-semibold flex items-center gap-1">
+              <Calendar className="w-3 h-3 text-amber-600" />
+              Periode:
+            </span>
+            {(['MINGGUAN', 'BULANAN', 'TAHUNAN'] as PeriodGranularity[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setPeriodType(p)}
+                className={`px-2.5 py-1 rounded font-bold transition-colors cursor-pointer ${
+                  periodType === p
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                <option value="ALL">Semua Supplier ({registeredSuppliers.length})</option>
-                {registeredSuppliers.map((sup) => (
-                  <option key={sup} value={sup}>
-                    {sup}
-                  </option>
-                ))}
-              </select>
-            </div>
+                {p === 'MINGGUAN' ? 'Mingguan' : p === 'BULANAN' ? 'Bulanan' : 'Tahunan'}
+              </button>
+            ))}
           </div>
-        ) : (
-          <div className="text-[11px] text-slate-600 font-medium">
-            Perbandingan realisasi tonase netto terhadap target kontrak PO masing-masing supplier
+
+          {/* Optional Supplier Filter for Average Delivery & Average Timeline */}
+          <div className="relative flex items-center">
+            <Building2 className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 pointer-events-none" />
+            <select
+              aria-label="Filter Supplier Grafik"
+              value={supplierFilter}
+              onChange={(e) => setSupplierFilter(e.target.value)}
+              className="bg-white border border-slate-300 hover:border-amber-500 focus:border-amber-500 rounded-lg pl-8 pr-6 py-1.5 text-[11px] font-semibold text-slate-800 focus:outline-none shadow-2xs cursor-pointer max-w-[230px]"
+            >
+              <option value="ALL">Semua Supplier ({registeredSuppliers.length})</option>
+              {registeredSuppliers.map((sup) => (
+                <option key={sup} value={sup}>
+                  {sup}
+                </option>
+              ))}
+            </select>
           </div>
-        )}
+        </div>
 
         {/* Dynamic Legend per Mode */}
         <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
-          {chartMode === 'SUPPLIER' && (
-            <>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-amber-500 inline-block shadow-xs" />
-                <span className="text-slate-700">Realisasi Tonase Netto</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-slate-200 border border-slate-400 inline-block" />
-                <span className="text-slate-700">Target Kuota PO</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-300 inline-block" />
-                <span className="text-slate-700">Aktif Pengiriman Minggu Ini</span>
-              </div>
-            </>
-          )}
           {chartMode === 'AVG_DELIVERY' && (
             <>
               <div className="flex items-center gap-1.5">
@@ -1003,135 +822,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
       )}
 
       {/* ================================================================= */}
-      {/* CHART BODY 1: PERFORMA SUPPLIER                                   */}
-      {/* ================================================================= */}
-      {chartMode === 'SUPPLIER' && (
-        supplierData.length === 0 ? (
-          <div className="py-10 text-center rounded-xl border border-dashed border-slate-300 bg-slate-50 text-slate-500 text-xs">
-            Belum ada data performa supplier yang tercatat pada Purchase Order maupun transaksi bongkar.
-          </div>
-        ) : (
-          <div className="pt-28 pb-2 overflow-x-auto">
-            <div className="min-w-[420px] flex items-start gap-4 sm:gap-6 px-6 pb-3 border-b border-slate-300">
-              {supplierData.map((item, idx) => {
-                const actualHeightPct =
-                  item.nettoTons > 0 ? Math.round((item.nettoTons / maxSupplierTon) * 100) : 0;
-                const targetHeightPct =
-                  item.targetTons > 0 ? Math.round((item.targetTons / maxSupplierTon) * 100) : 0;
-                const isAchieved =
-                  item.targetTons > 0 ? item.nettoTons >= item.targetTons * 0.95 : true;
-                const tooltipHorizontalAlign =
-                  supplierData.length > 1 && idx === 0
-                    ? 'left-0'
-                    : supplierData.length > 1 && idx === supplierData.length - 1
-                      ? 'right-0'
-                      : 'left-1/2 -translate-x-1/2';
-
-                return (
-                  <div
-                    key={item.key}
-                    className="flex-1 min-w-[140px] flex flex-col items-center justify-start group relative"
-                  >
-                    {/* Hover Tooltip */}
-                    <div
-                      className={`absolute bottom-full mb-2 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-center pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-0.5`}
-                    >
-                      <span className="font-bold text-amber-800 leading-tight">
-                        {item.supplierName}
-                      </span>
-                      <span className="font-mono-num font-bold text-slate-900 leading-tight">
-                        {item.nettoTons.toLocaleString('id-ID', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{' '}
-                        Ton ({item.truckCount} rit)
-                      </span>
-                      <span className="text-[10px] font-medium text-slate-600 leading-tight font-mono-num">
-                        Target: {item.targetTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} Ton · Capaian:{' '}
-                        <strong className="text-amber-800">{item.achievementPct.toFixed(1)}%</strong>
-                      </span>
-                      <span className="text-[10px] text-slate-500 leading-tight font-mono-num">
-                        {item.poCount} PO
-                        {item.avgShrinkagePct !== null
-                          ? ` · Rata-rata Susut: ${item.avgShrinkagePct > 0 ? '+' : ''}${item.avgShrinkagePct.toFixed(2)}%`
-                          : ''}
-                      </span>
-                      <span
-                        className={`text-[10px] font-semibold leading-tight font-mono-num ${
-                          item.isActiveThisWeek ? 'text-emerald-700' : 'text-slate-400'
-                        }`}
-                      >
-                        {item.isActiveThisWeek
-                          ? `● Aktif Minggu Ini: ${item.thisWeekTruckCount} rit (${item.thisWeekNettoTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T)`
-                          : 'Belum ada pengiriman minggu ini'}
-                      </span>
-                    </div>
-
-                    {/* Dual Bar Container */}
-                    <div className="w-full max-w-[54px] flex items-end justify-center relative h-44">
-                      {item.targetTons > 0 && (
-                        <div
-                          className="absolute bottom-0 w-full rounded-t bg-slate-100 border-t-2 border-slate-300 transition-all duration-300"
-                          style={{ height: `${Math.min(100, Math.max(10, targetHeightPct))}%` }}
-                          title={`Target Kuota PO: ${item.targetTons.toLocaleString('id-ID', { maximumFractionDigits: 2 })} Ton`}
-                        />
-                      )}
-                      {item.nettoTons > 0 && (
-                        <div
-                          className={`relative z-10 w-4/5 rounded-t transition-all duration-500 group-hover:brightness-105 shadow-xs ${
-                            item.isActiveThisWeek
-                              ? 'bg-gradient-to-t from-amber-600 to-amber-500 border-t-2 border-emerald-300'
-                              : isAchieved
-                                ? 'bg-gradient-to-t from-amber-600 to-amber-500'
-                                : 'bg-gradient-to-t from-amber-700 to-amber-600'
-                          }`}
-                          style={{ height: `${Math.min(100, Math.max(8, actualHeightPct))}%` }}
-                        >
-                          {item.isActiveThisWeek && (
-                            <>
-                              <span
-                                className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"
-                                title="Aktif pengiriman minggu ini"
-                              />
-                              <span
-                                className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white"
-                                title="Aktif pengiriman minggu ini"
-                              />
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Value & Achievement Below Bar */}
-                    <div className="mt-2 flex items-center gap-1 text-[10px] font-mono-num font-bold text-slate-800 group-hover:text-amber-800 transition-colors whitespace-nowrap">
-                      <span>
-                        {item.nettoTons >= 1000
-                          ? `${(item.nettoTons / 1000).toFixed(1)}k T`
-                          : `${item.nettoTons.toFixed(1)} T`}
-                      </span>
-                      {item.targetTons > 0 && (
-                        <span className="text-amber-700">({item.achievementPct.toFixed(1)}%)</span>
-                      )}
-                    </div>
-
-                    {/* Supplier Name Below Axis */}
-                    <div
-                      className="mt-1 min-h-[32px] flex items-start justify-center text-[11px] font-bold text-slate-800 group-hover:text-slate-950 transition-colors text-center max-w-[175px] leading-snug break-words"
-                      title={item.supplierName}
-                    >
-                      {item.supplierName}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )
-      )}
-
-      {/* ================================================================= */}
-      {/* CHART BODY 2: RATA-RATA PENGIRIMAN (Mingguan / Bulanan / Tahunan) */}
+      {/* CHART BODY 1: RATA-RATA PENGIRIMAN (Mingguan / Bulanan / Tahunan) */}
       {/* ================================================================= */}
       {chartMode === 'AVG_DELIVERY' && (
         deliveryPeriodData.length === 0 ? (
@@ -1579,11 +1270,9 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
       {/* Footer Note */}
       <div className="text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2 pt-1">
         <span>
-          {chartMode === 'SUPPLIER'
-            ? '* Data dihitung 100% dari realisasi transaksi riil dan target kuota PO masing-masing supplier tanpa data dummy.'
-            : chartMode === 'AVG_DELIVERY'
-              ? '* Rata-rata pengiriman dihitung 100% dari tonase netto dan ritase transaksi riil per periode tanpa data dummy.'
-              : '* Rata-rata timeline bongkar dihitung 100% dari durasi operasional Gate In s.d Gate Out armada selesai tanpa data dummy.'}
+          {chartMode === 'AVG_DELIVERY'
+            ? '* Rata-rata pengiriman dihitung 100% dari tonase netto dan ritase transaksi riil per periode tanpa data dummy.'
+            : '* Rata-rata timeline bongkar dihitung 100% dari durasi operasional Gate In s.d Gate Out armada selesai tanpa data dummy.'}
         </span>
         <span className="text-emerald-700 font-bold flex items-center gap-1">
           <CheckCircle2 className="w-3.5 h-3.5" />
