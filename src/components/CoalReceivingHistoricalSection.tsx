@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   BarChart3, 
   Calendar, 
@@ -11,6 +11,8 @@ import {
   Clock,
   Layers,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   PlusCircle,
   FileSpreadsheet,
   Building2
@@ -37,6 +39,7 @@ interface HistoricalGroup {
   avgTotalMoisture: number | null;
   avgShrinkagePct: number | null;
   primarySupplier: string;
+  poNumbers: string[];
   vendors: Array<{
     vendorName: string;
     truckCount: number;
@@ -227,7 +230,17 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
       );
 
       // Target kuota from associated POs (always stored in Kg -> convert to Tons)
-      const poNumbersInGroup = Array.from(new Set(g.txs.map((t) => t.poNumber).filter(Boolean)));
+      const poNumberById = new Map<string, string>();
+      purchaseOrders.forEach((p) => {
+        if (p.id && p.poNumber) poNumberById.set(p.id, p.poNumber);
+      });
+      const poNumbersInGroup = Array.from(
+        new Set(
+          g.txs
+            .map((t) => (t.poNumber || (t.poId ? poNumberById.get(t.poId) : '') || '').trim())
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b, 'id-ID'));
       let targetTons = 0;
 
       poNumbersInGroup.forEach((poNo) => {
@@ -322,6 +335,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
         avgTotalMoisture,
         avgShrinkagePct,
         primarySupplier,
+        poNumbers: poNumbersInGroup,
         vendors,
         isCurrent,
       };
@@ -541,6 +555,41 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
     return max > 0 ? max : 1;
   }, [historicalData]);
 
+  // Tabel Rincian: urutan periode/week terbaru di atas + pagination maks. 4 baris per halaman
+  const TABLE_PAGE_SIZE = 4;
+  const [tablePage, setTablePage] = useState<number>(1);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [periodType, selectedSupplierFilter]);
+
+  const tableHistoricalData = useMemo(
+    () => [...historicalData].sort((a, b) => b.sortTimestamp - a.sortTimestamp),
+    [historicalData]
+  );
+
+  const totalTablePages = Math.max(1, Math.ceil(tableHistoricalData.length / TABLE_PAGE_SIZE));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const tableStartIdx = (safeTablePage - 1) * TABLE_PAGE_SIZE;
+  const tableEndIdx = Math.min(tableStartIdx + TABLE_PAGE_SIZE, tableHistoricalData.length);
+  const paginatedTableData = tableHistoricalData.slice(tableStartIdx, tableEndIdx);
+
+  const tablePageNumbers: (number | 'ellipsis')[] = (() => {
+    const pages: (number | 'ellipsis')[] = [];
+    if (totalTablePages <= 7) {
+      for (let i = 1; i <= totalTablePages; i++) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    if (safeTablePage > 3) pages.push('ellipsis');
+    const start = Math.max(2, safeTablePage - 1);
+    const end = Math.min(totalTablePages - 1, safeTablePage + 1);
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (safeTablePage < totalTablePages - 2) pages.push('ellipsis');
+    pages.push(totalTablePages);
+    return pages;
+  })();
+
   // Export real historical data to CSV
   const handleExportCSV = () => {
     if (historicalData.length === 0) return;
@@ -548,6 +597,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
     const headers = [
       'Periode',
       'Rentang Tanggal',
+      'No. PO',
       'Total Ritase Truk',
       'Ritase Selesai',
       'Ritase Dalam Proses',
@@ -565,6 +615,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
       return [
         item.label,
         item.dateRange,
+        item.poNumbers.length > 0 ? item.poNumbers.join(', ') : '-',
         item.truckCount,
         item.completedTrucks,
         item.inProgressTrucks,
@@ -1048,6 +1099,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                 <thead className="font-bold text-[11px] uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-3.5">Periode / Rentang Tanggal</th>
+                    <th className="py-3 px-3">No. PO</th>
                     <th className="py-3 px-3 text-right">Ritase Truk</th>
                     <th className="py-3 px-3 text-right">Tonase Netto (Ton)</th>
                     <th className="py-3 px-3 text-right">Target Kuota (Ton)</th>
@@ -1060,7 +1112,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-blue-200/80">
-                  {historicalData.map((row) => {
+                  {paginatedTableData.map((row) => {
                     const achievement = row.targetTons > 0 ? (row.nettoTons / row.targetTons) * 100 : 0;
                     const isTargetAchieved = achievement >= 95;
 
@@ -1082,6 +1134,24 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                             )}
                           </div>
                           <div className="text-[10px] text-blue-900/75 font-mono-num font-medium">{row.dateRange}</div>
+                        </td>
+
+                        {/* No. PO */}
+                        <td className="py-3 px-3">
+                          {row.poNumbers.length > 0 ? (
+                            <div className="flex flex-wrap items-center gap-1 max-w-[190px]">
+                              {row.poNumbers.map((poNo) => (
+                                <span
+                                  key={poNo}
+                                  className="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200/90 font-mono-num font-bold text-[11px] whitespace-nowrap"
+                                >
+                                  {poNo}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 font-normal">-</span>
+                          )}
                         </td>
 
                         {/* Truck Count */}
@@ -1178,6 +1248,10 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                     <td className="py-3.5 px-3.5 uppercase tracking-wider">
                       TOTAL & RATA-RATA ({periodType})
                     </td>
+                    <td className="py-3.5 px-3 font-mono-num font-bold whitespace-nowrap">
+                      {new Set(historicalData.flatMap((r) => r.poNumbers)).size}{' '}
+                      <span className="tfoot-muted-blue text-[10px] font-sans font-normal">PO</span>
+                    </td>
                     <td className="py-3.5 px-3 text-right font-mono-num font-bold">
                       {summary.totalTrucks.toLocaleString('id-ID')} <span className="tfoot-muted-blue text-[10px] font-sans font-normal">rit</span>
                     </td>
@@ -1207,6 +1281,78 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                 </tfoot>
               </table>
             </div>
+
+            {/* Pagination Bar (Maksimal 4 periode per halaman, terbaru di atas) */}
+            {tableHistoricalData.length > 0 && (
+              <div className="px-4 py-3 bg-white border-t border-blue-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div className="text-slate-600 font-mono-num">
+                  Menampilkan{' '}
+                  <strong className="text-slate-900 font-bold">
+                    {tableStartIdx + 1}–{tableEndIdx}
+                  </strong>{' '}
+                  dari{' '}
+                  <strong className="text-slate-900 font-bold">{tableHistoricalData.length}</strong>{' '}
+                  Periode <span className="text-slate-400 mx-1">·</span>
+                  <span>
+                    Halaman <strong className="text-slate-900 font-bold">{safeTablePage}</strong> /{' '}
+                    {totalTablePages}
+                  </span>
+                </div>
+
+                {totalTablePages > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeTablePage <= 1}
+                      onClick={() => setTablePage((p) => Math.max(1, p - 1))}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                        safeTablePage <= 1
+                          ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : 'bg-white hover:bg-blue-50 border-blue-300 text-blue-900 cursor-pointer'
+                      }`}
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Sebelumnya</span>
+                    </button>
+
+                    {tablePageNumbers.map((item, idx) =>
+                      item === 'ellipsis' ? (
+                        <span key={`el-${idx}`} className="px-1.5 text-slate-400 font-bold">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => setTablePage(item)}
+                          className={`min-w-[28px] h-7 px-2 rounded-lg border text-xs font-mono-num font-bold transition-colors cursor-pointer ${
+                            item === safeTablePage
+                              ? 'bg-blue-700 border-blue-700 text-white shadow-2xs'
+                              : 'bg-white hover:bg-blue-50 border-slate-300 text-slate-700'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      )
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={safeTablePage >= totalTablePages}
+                      onClick={() => setTablePage((p) => Math.min(totalTablePages, p + 1))}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors ${
+                        safeTablePage >= totalTablePages
+                          ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : 'bg-white hover:bg-blue-50 border-blue-300 text-blue-900 cursor-pointer'
+                      }`}
+                    >
+                      <span>Berikutnya</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}

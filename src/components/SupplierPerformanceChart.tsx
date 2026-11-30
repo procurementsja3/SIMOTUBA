@@ -9,15 +9,19 @@ import {
   ChevronDown,
   ChevronUp,
   FileText,
+  PlusCircle,
 } from 'lucide-react';
 import { CoalTransaction, PurchaseOrder } from '../types/coal';
 import { getOperationalTimeline } from '../utils/timeUtils';
 import { buildWeeklySupplierBreakdown } from '../utils/weeklySupplierPdfUtils';
 import { WeeklySupplierBreakdownModal } from './WeeklySupplierBreakdownModal';
+import { BackdateRitShortcutModal } from './BackdateRitShortcutModal';
 
 interface SupplierPerformanceChartProps {
   transactions: CoalTransaction[];
   purchaseOrders: PurchaseOrder[];
+  onCreateBackdateTransaction?: (tx: CoalTransaction) => Promise<void> | void;
+  defaultOperatorName?: string;
 }
 
 type ChartMode = 'AVG_DELIVERY' | 'AVG_TIMELINE';
@@ -198,6 +202,8 @@ const formatDurationLong = (seconds: number): string => {
 export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> = ({
   transactions,
   purchaseOrders,
+  onCreateBackdateTransaction,
+  defaultOperatorName,
 }) => {
   const [chartMode, setChartMode] = useState<ChartMode>('AVG_DELIVERY');
   const [periodType, setPeriodType] = useState<PeriodGranularity>('MINGGUAN');
@@ -206,6 +212,9 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
   const [pdfModalState, setPdfModalState] = useState<{
     supplier: string;
     weekKey: string;
+  } | null>(null);
+  const [backdateModalState, setBackdateModalState] = useState<{
+    supplierName?: string;
   } | null>(null);
 
   const weeklyBreakdownBySupplier = useMemo(() => {
@@ -989,21 +998,8 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       Rincian Rata-Rata Pengiriman Per Supplier ({periodSuffixLabel})
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPdfModalState({
-                          supplier: supplierFilter,
-                          weekKey: 'ALL',
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-[11px] font-bold text-slate-950 shadow-2xs transition-colors cursor-pointer"
-                    >
-                      <FileText className="w-3.5 h-3.5 shrink-0" />
-                      <span>Breakdown &amp; PDF Mingguan</span>
-                    </button>
-                    {supplierFilter !== 'ALL' && (
+                  {supplierFilter !== 'ALL' && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setSupplierFilter('ALL')}
@@ -1011,8 +1007,8 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       >
                         Tampilkan Semua Supplier
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
@@ -1131,19 +1127,50 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                                           Breakdown Mingguan &amp; Tanggal — {sup.supplierName} ({weeklyDetail.weeks.length} Minggu · {weeklyDetail.activeDays} Hari Aktif)
                                         </span>
                                       </div>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setPdfModalState({
-                                            supplier: sup.supplierName,
-                                            weekKey: 'ALL',
-                                          })
-                                        }
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-[10.5px] font-bold text-slate-950 transition-colors cursor-pointer"
-                                      >
-                                        <FileText className="w-3 h-3" />
-                                        <span>Export PDF Semua Minggu</span>
-                                      </button>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {onCreateBackdateTransaction && purchaseOrders.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setBackdateModalState({
+                                                supplierName: sup.supplierName,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-[10.5px] font-bold text-white transition-colors cursor-pointer"
+                                            title={`Input rit susulan (backdate) untuk ${sup.supplierName}`}
+                                          >
+                                            <PlusCircle className="w-3 h-3" />
+                                            <span>Tambah Rit Susulan</span>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPdfModalState({
+                                              supplier: 'ALL',
+                                              weekKey: 'ALL',
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10.5px] font-bold text-amber-950 transition-colors cursor-pointer"
+                                          title="Buka pratinjau Breakdown & PDF Mingguan semua supplier"
+                                        >
+                                          <FileText className="w-3 h-3 text-amber-700" />
+                                          <span>Breakdown &amp; PDF Mingguan</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPdfModalState({
+                                              supplier: sup.supplierName,
+                                              weekKey: 'ALL',
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-[10.5px] font-bold text-slate-950 transition-colors cursor-pointer"
+                                        >
+                                          <FileText className="w-3 h-3" />
+                                          <span>Export PDF Semua Minggu</span>
+                                        </button>
+                                      </div>
                                     </div>
 
                                     <div className="space-y-2.5">
@@ -1541,6 +1568,18 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           initialSupplier={pdfModalState.supplier}
           initialWeekKey={pdfModalState.weekKey}
           onClose={() => setPdfModalState(null)}
+        />
+      )}
+
+      {/* Backdate / Missed Rit Shortcut Modal */}
+      {backdateModalState && onCreateBackdateTransaction && (
+        <BackdateRitShortcutModal
+          purchaseOrders={purchaseOrders}
+          transactions={transactions}
+          initialSupplierName={backdateModalState.supplierName}
+          defaultOperatorName={defaultOperatorName}
+          onSave={onCreateBackdateTransaction}
+          onClose={() => setBackdateModalState(null)}
         />
       )}
     </div>
