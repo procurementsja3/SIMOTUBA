@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
 import { StockVsUsageSeriesResult, UsageWindowMode } from '../utils/stockEnduranceUtils';
 
@@ -9,14 +9,13 @@ interface StockVsUsageLineChartProps {
   onOpenOutgoing?: () => void;
 }
 
-const CHART_WIDTH = 760;
-const CHART_HEIGHT = 224;
-const PAD_LEFT = 58;
-const PAD_RIGHT = 24;
-const PAD_TOP = 18;
-const PAD_BOTTOM = 34;
-
-const PLOT_WIDTH = CHART_WIDTH - PAD_LEFT - PAD_RIGHT;
+const DEFAULT_CHART_WIDTH = 1080;
+const MIN_CHART_WIDTH = 560;
+const CHART_HEIGHT = 272;
+const PAD_LEFT = 64;
+const PAD_RIGHT = 36;
+const PAD_TOP = 20;
+const PAD_BOTTOM = 36;
 const PLOT_HEIGHT = CHART_HEIGHT - PAD_TOP - PAD_BOTTOM;
 
 function computeNiceAxisMax(rawMax: number): number {
@@ -44,6 +43,41 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
 }) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const chartWrapperRef = useRef<HTMLDivElement | null>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+
+  useEffect(() => {
+    const el = chartWrapperRef.current;
+    if (!el) return;
+
+    const updateWidth = () => {
+      const nextWidth = Math.round(el.getBoundingClientRect().width);
+      if (nextWidth > 0) {
+        setMeasuredWidth(nextWidth);
+      }
+    };
+
+    updateWidth();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = Math.round(entry.contentRect.width);
+          if (w > 0) {
+            setMeasuredWidth(w);
+          }
+        }
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, [isExpanded]);
+
+  const chartWidth = Math.max(MIN_CHART_WIDTH, measuredWidth);
+  const plotWidth = chartWidth - PAD_LEFT - PAD_RIGHT;
 
   const { points, windowFallbackUsed, totalUsageInSeriesTons, totalIncomingInSeriesTons } = series;
 
@@ -63,8 +97,8 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
     });
 
     const getX = (idx: number) => {
-      if (points.length <= 1) return PAD_LEFT + PLOT_WIDTH / 2;
-      return PAD_LEFT + (idx / (points.length - 1)) * PLOT_WIDTH;
+      if (points.length <= 1) return PAD_LEFT + plotWidth / 2;
+      return PAD_LEFT + (idx / (points.length - 1)) * plotWidth;
     };
 
     const getY = (val: number) => {
@@ -95,23 +129,32 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
 
     const safetyY = safetyStockTons > 0 ? getY(safetyStockTons) : null;
 
-    // Choose non-overlapping X-axis labels (max 7 labels across plot width)
-    const maxLabels = 7;
-    const step = points.length <= maxLabels ? 1 : Math.ceil((points.length - 1) / (maxLabels - 1));
+    // Pixel-accurate non-overlapping X-axis date label selection (all labels center-aligned under their dot)
+    const MIN_LABEL_GAP_PX = 56;
     const xLabelIndices = new Set<number>();
-    for (let i = 0; i < points.length; i += step) {
-      xLabelIndices.add(i);
-    }
-    xLabelIndices.add(points.length - 1);
-    // Avoid crowding the second-to-last label if it's too close to the last label
-    if (points.length > maxLabels) {
-      const sorted = Array.from(xLabelIndices).sort((a, b) => a - b);
-      if (sorted.length >= 2) {
-        const last = sorted[sorted.length - 1];
-        const prev = sorted[sorted.length - 2];
-        if (last - prev < Math.max(1, Math.floor(step * 0.55))) {
-          xLabelIndices.delete(prev);
+
+    if (coords.length === 1) {
+      xLabelIndices.add(0);
+    } else {
+      const pxPerStep = plotWidth / (coords.length - 1);
+      const step = Math.max(1, Math.ceil(MIN_LABEL_GAP_PX / Math.max(pxPerStep, 1)));
+
+      for (let i = 0; i < coords.length; i += step) {
+        xLabelIndices.add(i);
+      }
+
+      const lastIdx = coords.length - 1;
+      if (!xLabelIndices.has(lastIdx)) {
+        const sorted = Array.from(xLabelIndices).sort((a, b) => a - b);
+        const prevIdx = sorted[sorted.length - 1];
+        if (
+          prevIdx !== undefined &&
+          prevIdx !== 0 &&
+          coords[lastIdx].x - coords[prevIdx].x < MIN_LABEL_GAP_PX
+        ) {
+          xLabelIndices.delete(prevIdx);
         }
+        xLabelIndices.add(lastIdx);
       }
     }
 
@@ -125,12 +168,15 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
       safetyY,
       xLabelIndices,
     };
-  }, [points, safetyStockTons]);
+  }, [points, safetyStockTons, plotWidth]);
 
   const activeCoord =
     geometry && hoveredIdx !== null && geometry.coords[hoveredIdx]
       ? geometry.coords[hoveredIdx]
       : null;
+
+  const safetyBadgeText = `Min ${safetyStockTons.toLocaleString('id-ID')} T`;
+  const safetyBadgeWidth = Math.max(78, Math.round(safetyBadgeText.length * 6.8 + 16));
 
   const windowBadgeText =
     usageWindow === '7D'
@@ -200,196 +246,196 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
             </div>
           ) : (
             <div className="relative">
-              <svg
-                viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-                className="w-full h-auto max-h-[250px] select-none overflow-visible"
-                role="img"
-                aria-label="Grafik line chart saldo stok batubara versus pemakaian harian"
-                onMouseLeave={() => setHoveredIdx(null)}
-              >
-                <defs>
-                  <linearGradient id="simotubaStockAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#84cc16" stopOpacity="0.22" />
-                    <stop offset="100%" stopColor="#84cc16" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
+              <div ref={chartWrapperRef} className="w-full overflow-x-auto">
+                <svg
+                  viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
+                  width="100%"
+                  height={CHART_HEIGHT}
+                  className="block w-full min-w-[560px] select-none overflow-visible"
+                  role="img"
+                  aria-label="Grafik line chart saldo stok batubara versus pemakaian harian"
+                  onMouseLeave={() => setHoveredIdx(null)}
+                >
+                  <defs>
+                    <linearGradient id="simotubaStockAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#84cc16" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#84cc16" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
 
-                {/* Horizontal Gridlines & Y-Axis Labels */}
-                {geometry.yTicks.map((tick, idx) => (
-                  <g key={idx}>
-                    <line
-                      x1={PAD_LEFT}
-                      y1={tick.y}
-                      x2={CHART_WIDTH - PAD_RIGHT}
-                      y2={tick.y}
-                      stroke={idx === 0 ? '#cbd5e1' : '#e2e8f0'}
-                      strokeWidth={idx === 0 ? 1.25 : 1}
-                      strokeDasharray={idx === 0 ? undefined : '3 3'}
-                    />
-                    <text
-                      x={PAD_LEFT - 8}
-                      y={tick.y + 3.5}
-                      textAnchor="end"
-                      fill="#475569"
-                      fontSize="10.5"
-                      fontWeight="600"
-                      className="font-mono-num"
-                    >
-                      {Math.round(tick.value).toLocaleString('id-ID')} T
-                    </text>
-                  </g>
-                ))}
-
-                {/* Safety Stock Minimum Dashed Threshold Line */}
-                {geometry.safetyY !== null && (
-                  <g>
-                    <line
-                      x1={PAD_LEFT}
-                      y1={geometry.safetyY}
-                      x2={CHART_WIDTH - PAD_RIGHT}
-                      y2={geometry.safetyY}
-                      stroke="#ef4444"
-                      strokeWidth={1.75}
-                      strokeDasharray="6 4"
-                    />
-                    <g transform={`translate(${CHART_WIDTH - PAD_RIGHT - 74}, ${Math.max(PAD_TOP + 2, geometry.safetyY - 19)})`}>
-                      <rect
-                        width="74"
-                        height="16"
-                        rx="4"
-                        fill="#fee2e2"
-                        stroke="#ef4444"
-                        strokeWidth="1"
+                  {/* Horizontal Gridlines & Y-Axis Labels */}
+                  {geometry.yTicks.map((tick, idx) => (
+                    <g key={idx}>
+                      <line
+                        x1={PAD_LEFT}
+                        y1={tick.y}
+                        x2={chartWidth - PAD_RIGHT}
+                        y2={tick.y}
+                        stroke={idx === 0 ? '#cbd5e1' : '#e2e8f0'}
+                        strokeWidth={idx === 0 ? 1.25 : 1}
+                        strokeDasharray={idx === 0 ? undefined : '3 3'}
                       />
                       <text
-                        x="37"
-                        y="11"
-                        textAnchor="middle"
-                        fill="#991b1b"
-                        fontSize="9.5"
-                        fontWeight="700"
+                        x={PAD_LEFT - 10}
+                        y={tick.y + 4}
+                        textAnchor="end"
+                        fill="#475569"
+                        fontSize="11.5"
+                        fontWeight="600"
                         className="font-mono-num"
                       >
-                        Min {safetyStockTons.toLocaleString('id-ID')} T
+                        {Math.round(tick.value).toLocaleString('id-ID')} T
                       </text>
                     </g>
-                  </g>
-                )}
+                  ))}
 
-                {/* Soft Area Fill Under Stock Line */}
-                <path d={geometry.stockAreaPath} fill="url(#simotubaStockAreaGrad)" />
-
-                {/* Line 1: Saldo Stok (Ton) */}
-                <path
-                  d={geometry.stockPath}
-                  fill="none"
-                  stroke="#65a30d"
-                  strokeWidth={2.75}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-
-                {/* Line 2: Pemakaian Harian (Ton) */}
-                <path
-                  d={geometry.usagePath}
-                  fill="none"
-                  stroke="#2563eb"
-                  strokeWidth={2.25}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
-
-                {/* Active Vertical Hover Guide Line */}
-                {activeCoord && (
-                  <line
-                    x1={activeCoord.x}
-                    y1={PAD_TOP}
-                    x2={activeCoord.x}
-                    y2={PAD_TOP + PLOT_HEIGHT}
-                    stroke="#64748b"
-                    strokeWidth={1.25}
-                    strokeDasharray="4 3"
-                  />
-                )}
-
-                {/* Data Point Dots (visible for compact point counts or on active/event points) */}
-                {geometry.coords.map((c) => {
-                  const isActive = hoveredIdx === c.idx;
-                  const showRegularDot =
-                    points.length <= 18 || c.point.incomingTons > 0 || c.point.usageTons > 0 || c.idx === points.length - 1;
-
-                  return (
-                    <g key={c.point.dateKey}>
-                      {(showRegularDot || isActive) && (
-                        <circle
-                          cx={c.x}
-                          cy={c.yStock}
-                          r={isActive ? 5.5 : 3.2}
-                          fill={c.point.isBelowSafety ? '#dc2626' : '#65a30d'}
-                          stroke="#ffffff"
-                          strokeWidth={isActive ? 2 : 1.5}
+                  {/* Safety Stock Minimum Dashed Threshold Line */}
+                  {geometry.safetyY !== null && (
+                    <g>
+                      <line
+                        x1={PAD_LEFT}
+                        y1={geometry.safetyY}
+                        x2={chartWidth - PAD_RIGHT}
+                        y2={geometry.safetyY}
+                        stroke="#ef4444"
+                        strokeWidth={1.75}
+                        strokeDasharray="6 4"
+                      />
+                      <g
+                        transform={`translate(${chartWidth - PAD_RIGHT - safetyBadgeWidth}, ${Math.max(PAD_TOP + 2, geometry.safetyY - 22)})`}
+                      >
+                        <rect
+                          width={safetyBadgeWidth}
+                          height="18"
+                          rx="4"
+                          fill="#fee2e2"
+                          stroke="#ef4444"
+                          strokeWidth="1"
                         />
-                      )}
-                      {(showRegularDot || isActive) && (
-                        <circle
-                          cx={c.x}
-                          cy={c.yUsage}
-                          r={isActive ? 5 : 2.8}
-                          fill="#2563eb"
-                          stroke="#ffffff"
-                          strokeWidth={isActive ? 2 : 1.25}
-                        />
-                      )}
+                        <text
+                          x={safetyBadgeWidth / 2}
+                          y="12.5"
+                          textAnchor="middle"
+                          fill="#991b1b"
+                          fontSize="10.5"
+                          fontWeight="700"
+                          className="font-mono-num"
+                        >
+                          {safetyBadgeText}
+                        </text>
+                      </g>
                     </g>
-                  );
-                })}
+                  )}
 
-                {/* X-Axis Date Labels */}
-                {geometry.coords.map((c) =>
-                  geometry.xLabelIndices.has(c.idx) ? (
-                    <text
-                      key={`x-${c.point.dateKey}`}
-                      x={c.x}
-                      y={CHART_HEIGHT - 10}
-                      textAnchor={
-                        c.idx === 0
-                          ? 'start'
-                          : c.idx === points.length - 1
-                            ? 'end'
-                            : 'middle'
-                      }
-                      fill={hoveredIdx === c.idx ? '#0f172a' : '#475569'}
-                      fontSize="10.5"
-                      fontWeight={hoveredIdx === c.idx ? '700' : '600'}
-                      className="font-mono-num"
-                    >
-                      {c.point.shortLabel}
-                    </text>
-                  ) : null
-                )}
+                  {/* Soft Area Fill Under Stock Line */}
+                  <path d={geometry.stockAreaPath} fill="url(#simotubaStockAreaGrad)" />
 
-                {/* Invisible Interactive Hover Columns */}
-                {geometry.coords.map((c, idx) => {
-                  const prevX = idx === 0 ? PAD_LEFT : (geometry.coords[idx - 1].x + c.x) / 2;
-                  const nextX =
-                    idx === geometry.coords.length - 1
-                      ? CHART_WIDTH - PAD_RIGHT
-                      : (c.x + geometry.coords[idx + 1].x) / 2;
-                  return (
-                    <rect
-                      key={`hit-${c.point.dateKey}`}
-                      x={prevX}
-                      y={PAD_TOP}
-                      width={Math.max(4, nextX - prevX)}
-                      height={PLOT_HEIGHT + PAD_BOTTOM}
-                      fill="transparent"
-                      className="cursor-crosshair"
-                      onMouseEnter={() => setHoveredIdx(idx)}
-                      onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
+                  {/* Line 1: Saldo Stok (Ton) */}
+                  <path
+                    d={geometry.stockPath}
+                    fill="none"
+                    stroke="#65a30d"
+                    strokeWidth={2.75}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Line 2: Pemakaian Harian (Ton) */}
+                  <path
+                    d={geometry.usagePath}
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth={2.25}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Active Vertical Hover Guide Line */}
+                  {activeCoord && (
+                    <line
+                      x1={activeCoord.x}
+                      y1={PAD_TOP}
+                      x2={activeCoord.x}
+                      y2={PAD_TOP + PLOT_HEIGHT}
+                      stroke="#64748b"
+                      strokeWidth={1.25}
+                      strokeDasharray="4 3"
                     />
-                  );
-                })}
-              </svg>
+                  )}
+
+                  {/* Data Point Dots (visible for compact point counts or on active/event points) */}
+                  {geometry.coords.map((c) => {
+                    const isActive = hoveredIdx === c.idx;
+                    const showRegularDot =
+                      points.length <= 24 || c.point.incomingTons > 0 || c.point.usageTons > 0 || c.idx === points.length - 1;
+
+                    return (
+                      <g key={c.point.dateKey}>
+                        {(showRegularDot || isActive) && (
+                          <circle
+                            cx={c.x}
+                            cy={c.yStock}
+                            r={isActive ? 5.5 : 3.6}
+                            fill={c.point.isBelowSafety ? '#dc2626' : '#65a30d'}
+                            stroke="#ffffff"
+                            strokeWidth={isActive ? 2 : 1.5}
+                          />
+                        )}
+                        {(showRegularDot || isActive) && (
+                          <circle
+                            cx={c.x}
+                            cy={c.yUsage}
+                            r={isActive ? 5 : 3.1}
+                            fill="#2563eb"
+                            stroke="#ffffff"
+                            strokeWidth={isActive ? 2 : 1.25}
+                          />
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {/* X-Axis Date Labels */}
+                  {geometry.coords.map((c) =>
+                    geometry.xLabelIndices.has(c.idx) ? (
+                      <text
+                        key={`x-${c.point.dateKey}`}
+                        x={c.x}
+                        y={CHART_HEIGHT - 10}
+                        textAnchor="middle"
+                        fill={hoveredIdx === c.idx ? '#0f172a' : '#475569'}
+                        fontSize="11"
+                        fontWeight={hoveredIdx === c.idx ? '700' : '600'}
+                        className="font-mono-num"
+                      >
+                        {c.point.shortLabel}
+                      </text>
+                    ) : null
+                  )}
+
+                  {/* Invisible Interactive Hover Columns */}
+                  {geometry.coords.map((c, idx) => {
+                    const prevX = idx === 0 ? PAD_LEFT : (geometry.coords[idx - 1].x + c.x) / 2;
+                    const nextX =
+                      idx === geometry.coords.length - 1
+                        ? chartWidth - PAD_RIGHT
+                        : (c.x + geometry.coords[idx + 1].x) / 2;
+                    return (
+                      <rect
+                        key={`hit-${c.point.dateKey}`}
+                        x={prevX}
+                        y={PAD_TOP}
+                        width={Math.max(4, nextX - prevX)}
+                        height={PLOT_HEIGHT + PAD_BOTTOM}
+                        fill="transparent"
+                        className="cursor-crosshair"
+                        onMouseEnter={() => setHoveredIdx(idx)}
+                        onClick={() => setHoveredIdx((prev) => (prev === idx ? null : idx))}
+                      />
+                    );
+                  })}
+                </svg>
+              </div>
 
               {/* Floating Hover Tooltip Card */}
               {activeCoord && (
@@ -397,9 +443,9 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                   className="pointer-events-none absolute top-2 z-20 w-56 rounded-xl bg-white border border-slate-200 shadow-lg p-3 text-[11px] text-slate-800"
                   style={{
                     left:
-                      activeCoord.x > CHART_WIDTH * 0.58
-                        ? `max(8px, calc(${(activeCoord.x / CHART_WIDTH) * 100}% - 240px))`
-                        : `min(calc(100% - 232px), calc(${(activeCoord.x / CHART_WIDTH) * 100}% + 14px))`,
+                      activeCoord.x > chartWidth * 0.58
+                        ? `max(8px, calc(${(activeCoord.x / chartWidth) * 100}% - 240px))`
+                        : `min(calc(100% - 232px), calc(${(activeCoord.x / chartWidth) * 100}% + 14px))`,
                   }}
                 >
                   <div className="font-bold text-slate-900 pb-1.5 mb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">

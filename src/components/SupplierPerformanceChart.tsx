@@ -6,13 +6,22 @@ import {
   Truck,
   Clock,
   Calendar,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  PlusCircle,
 } from 'lucide-react';
 import { CoalTransaction, PurchaseOrder } from '../types/coal';
 import { getOperationalTimeline } from '../utils/timeUtils';
+import { buildWeeklySupplierBreakdown } from '../utils/weeklySupplierPdfUtils';
+import { WeeklySupplierBreakdownModal } from './WeeklySupplierBreakdownModal';
+import { BackdateRitShortcutModal } from './BackdateRitShortcutModal';
 
 interface SupplierPerformanceChartProps {
   transactions: CoalTransaction[];
   purchaseOrders: PurchaseOrder[];
+  onCreateBackdateTransaction?: (tx: CoalTransaction) => Promise<void> | void;
+  defaultOperatorName?: string;
 }
 
 type ChartMode = 'AVG_DELIVERY' | 'AVG_TIMELINE';
@@ -193,10 +202,36 @@ const formatDurationLong = (seconds: number): string => {
 export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> = ({
   transactions,
   purchaseOrders,
+  onCreateBackdateTransaction,
+  defaultOperatorName,
 }) => {
   const [chartMode, setChartMode] = useState<ChartMode>('AVG_DELIVERY');
   const [periodType, setPeriodType] = useState<PeriodGranularity>('MINGGUAN');
   const [supplierFilter, setSupplierFilter] = useState<string>('ALL');
+  const [expandedSuppliers, setExpandedSuppliers] = useState<Record<string, boolean>>({});
+  const [pdfModalState, setPdfModalState] = useState<{
+    supplier: string;
+    weekKey: string;
+  } | null>(null);
+  const [backdateModalState, setBackdateModalState] = useState<{
+    supplierName?: string;
+  } | null>(null);
+
+  const weeklyBreakdownBySupplier = useMemo(() => {
+    const report = buildWeeklySupplierBreakdown(transactions, purchaseOrders);
+    const map = new Map<string, (typeof report.suppliers)[number]>();
+    report.suppliers.forEach((sup) => {
+      map.set(sup.supplierKey, sup);
+    });
+    return map;
+  }, [transactions, purchaseOrders]);
+
+  const toggleSupplierBreakdown = (supplierKey: string) => {
+    setExpandedSuppliers((prev) => ({
+      ...prev,
+      [supplierKey]: !prev[supplierKey],
+    }));
+  };
 
   const registeredSuppliers = useMemo(() => {
     const set = new Set<string>();
@@ -964,13 +999,15 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                     </span>
                   </div>
                   {supplierFilter !== 'ALL' && (
-                    <button
-                      type="button"
-                      onClick={() => setSupplierFilter('ALL')}
-                      className="text-[11px] font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer"
-                    >
-                      Tampilkan Semua Supplier
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSupplierFilter('ALL')}
+                        className="text-[11px] font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer"
+                      >
+                        Tampilkan Semua Supplier
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="overflow-x-auto">
@@ -983,7 +1020,8 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                         <th className="py-2 px-3 text-right">
                           Rata-Rata / {periodType === 'MINGGUAN' ? 'Minggu' : periodType === 'BULANAN' ? 'Bulan' : 'Tahun'}
                         </th>
-                        <th className="py-2 px-3.5 text-right">Total Realisasi</th>
+                        <th className="py-2 px-3 text-right">Total Realisasi</th>
+                        <th className="py-2 px-3.5 text-right">Rincian &amp; PDF</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 bg-white">
@@ -991,51 +1029,292 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                         const isSelected =
                           supplierFilter !== 'ALL' &&
                           supplierFilter.trim().toLowerCase() === sup.key;
+                        const isExpanded = Boolean(expandedSuppliers[sup.key]);
+                        const weeklyDetail = weeklyBreakdownBySupplier.get(sup.key);
                         return (
-                          <tr
-                            key={sup.key}
-                            onClick={() =>
-                              setSupplierFilter(isSelected ? 'ALL' : sup.supplierName)
-                            }
-                            className={`transition-colors cursor-pointer ${
-                              isSelected ? 'bg-amber-50/70' : 'hover:bg-slate-50'
-                            }`}
-                            title={
-                              isSelected
-                                ? 'Klik untuk menampilkan semua supplier'
-                                : `Klik untuk fokus grafik pada ${sup.supplierName}`
-                            }
-                          >
-                            <td className="py-2 px-3.5 font-bold text-slate-900">
-                              <div className="flex items-center gap-1.5">
-                                <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span>{sup.supplierName}</span>
-                              </div>
-                            </td>
-                            <td className="py-2 px-3 text-[11px] text-slate-600 font-medium">
-                              {sup.periodLabels.join(', ')}
-                            </td>
-                            <td className="py-2 px-3 text-right font-mono-num font-bold text-amber-800 whitespace-nowrap">
-                              {sup.avgTonsPerRit.toLocaleString('id-ID', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}{' '}
-                              Ton/Rit
-                            </td>
-                            <td className="py-2 px-3 text-right font-mono-num text-slate-800 whitespace-nowrap">
-                              <strong>{sup.avgRitsPerPeriod.toFixed(1)} Rit</strong>
-                              <span className="text-slate-500 ml-1">
-                                ({sup.avgTonsPerPeriod.toLocaleString('id-ID', { maximumFractionDigits: 1 })} T)
-                              </span>
-                            </td>
-                            <td className="py-2 px-3.5 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
-                              {sup.totalNettoTons.toLocaleString('id-ID', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}{' '}
-                              Ton <span className="text-slate-500 font-semibold">({sup.truckCount} Rit)</span>
-                            </td>
-                          </tr>
+                          <React.Fragment key={sup.key}>
+                            <tr
+                              onClick={() =>
+                                setSupplierFilter(isSelected ? 'ALL' : sup.supplierName)
+                              }
+                              className={`transition-colors cursor-pointer ${
+                                isSelected ? 'bg-amber-50/70' : 'hover:bg-slate-50'
+                              }`}
+                              title={
+                                isSelected
+                                  ? 'Klik untuk menampilkan semua supplier'
+                                  : `Klik untuk fokus grafik pada ${sup.supplierName}`
+                              }
+                            >
+                              <td className="py-2 px-3.5 font-bold text-slate-900">
+                                <div className="flex items-center gap-1.5">
+                                  <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>{sup.supplierName}</span>
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 text-[11px] text-slate-600 font-medium">
+                                {sup.periodLabels.join(', ')}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono-num font-bold text-amber-800 whitespace-nowrap">
+                                {sup.avgTonsPerRit.toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                Ton/Rit
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono-num text-slate-800 whitespace-nowrap">
+                                <strong>{sup.avgRitsPerPeriod.toFixed(1)} Rit</strong>
+                                <span className="text-slate-500 ml-1">
+                                  ({sup.avgTonsPerPeriod.toLocaleString('id-ID', { maximumFractionDigits: 1 })} T)
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
+                                {sup.totalNettoTons.toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                Ton <span className="text-slate-500 font-semibold">({sup.truckCount} Rit)</span>
+                              </td>
+                              <td
+                                className="py-2 px-3.5 text-right whitespace-nowrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSupplierBreakdown(sup.key)}
+                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10.5px] font-bold transition-colors cursor-pointer ${
+                                      isExpanded
+                                        ? 'bg-slate-800 border-slate-800 text-white'
+                                        : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
+                                    }`}
+                                    title="Lihat rincian per minggu & tanggal"
+                                  >
+                                    <span>Rincian</span>
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-3 h-3" />
+                                    ) : (
+                                      <ChevronDown className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPdfModalState({
+                                        supplier: sup.supplierName,
+                                        weekKey: 'ALL',
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10.5px] font-bold text-amber-900 transition-colors cursor-pointer"
+                                    title={`Pratinjau & unduh PDF mingguan ${sup.supplierName}`}
+                                  >
+                                    <FileText className="w-3 h-3 text-amber-700" />
+                                    <span>PDF</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+
+                            {/* Expandable Inline Weekly + Date Breakdown Panel */}
+                            {isExpanded && weeklyDetail && weeklyDetail.weeks.length > 0 && (
+                              <tr className="bg-slate-50/90">
+                                <td colSpan={6} className="p-3 sm:p-4">
+                                  <div className="space-y-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                                        <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                                        <span>
+                                          Breakdown Mingguan &amp; Tanggal — {sup.supplierName} ({weeklyDetail.weeks.length} Minggu · {weeklyDetail.activeDays} Hari Aktif)
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {onCreateBackdateTransaction && purchaseOrders.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setBackdateModalState({
+                                                supplierName: sup.supplierName,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-[10.5px] font-bold text-white transition-colors cursor-pointer"
+                                            title={`Input rit susulan (backdate) untuk ${sup.supplierName}`}
+                                          >
+                                            <PlusCircle className="w-3 h-3" />
+                                            <span>Tambah Rit Susulan</span>
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPdfModalState({
+                                              supplier: 'ALL',
+                                              weekKey: 'ALL',
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10.5px] font-bold text-amber-950 transition-colors cursor-pointer"
+                                          title="Buka pratinjau Breakdown & PDF Mingguan semua supplier"
+                                        >
+                                          <FileText className="w-3 h-3 text-amber-700" />
+                                          <span>Breakdown &amp; PDF Mingguan</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPdfModalState({
+                                              supplier: sup.supplierName,
+                                              weekKey: 'ALL',
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-[10.5px] font-bold text-slate-950 transition-colors cursor-pointer"
+                                        >
+                                          <FileText className="w-3 h-3" />
+                                          <span>Export PDF Semua Minggu</span>
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    <div className="space-y-2.5">
+                                      {weeklyDetail.weeks.map((wk) => (
+                                        <div
+                                          key={wk.weekKey}
+                                          className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                                        >
+                                          <div className="px-3 py-2 bg-slate-100/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                                              <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 font-mono-num font-bold text-amber-950">
+                                                {wk.shortLabel}
+                                              </span>
+                                              <span className="font-bold text-slate-900">
+                                                {wk.fullLabel}
+                                              </span>
+                                              <span className="font-mono-num font-semibold text-emerald-700">
+                                                · {wk.ritCount} Rit ({wk.totalNettoTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton · Avg {wk.avgTonsPerRit.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T/Rit)
+                                              </span>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setPdfModalState({
+                                                  supplier: sup.supplierName,
+                                                  weekKey: wk.weekKey,
+                                                })
+                                              }
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-300 bg-white hover:bg-amber-50 text-[10.5px] font-bold text-amber-900 transition-colors cursor-pointer"
+                                            >
+                                              <FileText className="w-3 h-3 text-amber-700" />
+                                              <span>PDF {wk.shortLabel}</span>
+                                            </button>
+                                          </div>
+                                          <div className="overflow-x-auto">
+                                            <table className="w-full text-left border-collapse text-[11px]">
+                                              <thead>
+                                                <tr className="border-b border-slate-200 bg-slate-50/70 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                                  <th className="py-1.5 px-2.5 text-center w-9">No</th>
+                                                  <th className="py-1.5 px-2.5">Hari &amp; Tanggal</th>
+                                                  <th className="py-1.5 px-2 text-center">Rit</th>
+                                                  <th className="py-1.5 px-2 text-center">Jam Masuk</th>
+                                                  <th className="py-1.5 px-2 text-center">Jam Keluar</th>
+                                                  <th className="py-1.5 px-2 text-center">Durasi</th>
+                                                  <th className="py-1.5 px-2.5">No. Polisi</th>
+                                                  <th className="py-1.5 px-2.5">No. PO</th>
+                                                  <th className="py-1.5 px-2.5">No. Tiket / SJ</th>
+                                                  <th className="py-1.5 px-2.5 text-right">Netto (Kg)</th>
+                                                  <th className="py-1.5 px-3 text-right">Tonase Netto</th>
+                                                </tr>
+                                              </thead>
+                                              <tbody className="divide-y divide-slate-100">
+                                                {wk.ritRows.map((rit, rIdx) => (
+                                                  <tr key={rit.id} className="hover:bg-slate-50/70">
+                                                    <td className="py-1.5 px-2.5 text-center font-mono-num text-slate-500">
+                                                      {rIdx + 1}
+                                                    </td>
+                                                    <td className="py-1.5 px-2.5 font-semibold text-slate-900 whitespace-nowrap">
+                                                      {rit.dateLabel}
+                                                    </td>
+                                                    <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                                                      <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono-num text-[10px] font-bold text-slate-700">
+                                                        Rit {rit.dayRitIndex}
+                                                      </span>
+                                                    </td>
+                                                    <td className="py-1.5 px-2 text-center font-mono-num font-semibold text-slate-800 whitespace-nowrap">
+                                                      {rit.jamMasukLabel}
+                                                    </td>
+                                                    <td className="py-1.5 px-2 text-center font-mono-num text-slate-600 whitespace-nowrap">
+                                                      {rit.jamKeluarLabel}
+                                                    </td>
+                                                    <td className="py-1.5 px-2 text-center whitespace-nowrap">
+                                                      <span className="inline-block px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 font-mono-num text-[10.5px] font-bold text-sky-900">
+                                                        {rit.durationLabel}
+                                                      </span>
+                                                    </td>
+                                                    <td className="py-1.5 px-2.5 font-mono-num font-bold text-slate-900 whitespace-nowrap">
+                                                      {rit.plateNumber}
+                                                    </td>
+                                                    <td className="py-1.5 px-2.5 font-mono-num font-semibold text-slate-700 whitespace-nowrap">
+                                                      {rit.poNumber}
+                                                    </td>
+                                                    <td className="py-1.5 px-2.5 font-mono-num text-slate-600 whitespace-nowrap">
+                                                      {rit.ticketNumber}
+                                                      {rit.suratJalanNo && rit.suratJalanNo !== '-' && (
+                                                        <span className="text-slate-500">
+                                                          {' '}
+                                                          · SJ {rit.suratJalanNo}
+                                                        </span>
+                                                      )}
+                                                    </td>
+                                                    <td className="py-1.5 px-2.5 text-right font-mono-num font-semibold text-slate-800 whitespace-nowrap">
+                                                      {Math.round(rit.nettoKg).toLocaleString('id-ID')} Kg
+                                                    </td>
+                                                    <td className="py-1.5 px-3 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
+                                                      {rit.nettoTons.toLocaleString('id-ID', {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      })}{' '}
+                                                      Ton
+                                                    </td>
+                                                  </tr>
+                                                ))}
+                                                <tr className="bg-emerald-50/80 border-t border-emerald-200 font-bold text-emerald-950">
+                                                  <td colSpan={9} className="py-1.5 px-3">
+                                                    Subtotal {wk.shortLabel} ({wk.ritCount} Rit · {wk.activeDays} Hari Aktif · Rata-Rata{' '}
+                                                    <span className="font-mono-num">
+                                                      {wk.avgTonsPerRit.toLocaleString('id-ID', {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                      })}{' '}
+                                                      Ton/Rit
+                                                    </span>
+                                                    {wk.avgDurationLabel !== '-' && (
+                                                      <span>
+                                                        {' '}
+                                                        · Avg Durasi{' '}
+                                                        <span className="font-mono-num">{wk.avgDurationLabel}</span>
+                                                      </span>
+                                                    )}
+                                                    )
+                                                  </td>
+                                                  <td className="py-1.5 px-2.5 text-right font-mono-num whitespace-nowrap">
+                                                    {Math.round(wk.totalNettoKg).toLocaleString('id-ID')} Kg
+                                                  </td>
+                                                  <td className="py-1.5 px-3 text-right font-mono-num whitespace-nowrap">
+                                                    {wk.totalNettoTons.toLocaleString('id-ID', {
+                                                      minimumFractionDigits: 2,
+                                                      maximumFractionDigits: 2,
+                                                    })}{' '}
+                                                    Ton
+                                                  </td>
+                                                </tr>
+                                              </tbody>
+                                            </table>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
                         );
                       })}
                     </tbody>
@@ -1279,6 +1558,30 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           Sinkron Real-time
         </span>
       </div>
+
+      {/* Weekly Breakdown Preview & PDF Export Modal */}
+      {pdfModalState && (
+        <WeeklySupplierBreakdownModal
+          transactions={transactions}
+          purchaseOrders={purchaseOrders}
+          registeredSuppliers={registeredSuppliers}
+          initialSupplier={pdfModalState.supplier}
+          initialWeekKey={pdfModalState.weekKey}
+          onClose={() => setPdfModalState(null)}
+        />
+      )}
+
+      {/* Backdate / Missed Rit Shortcut Modal */}
+      {backdateModalState && onCreateBackdateTransaction && (
+        <BackdateRitShortcutModal
+          purchaseOrders={purchaseOrders}
+          transactions={transactions}
+          initialSupplierName={backdateModalState.supplierName}
+          defaultOperatorName={defaultOperatorName}
+          onSave={onCreateBackdateTransaction}
+          onClose={() => setBackdateModalState(null)}
+        />
+      )}
     </div>
   );
 };

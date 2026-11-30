@@ -61,6 +61,8 @@ interface DashboardOverviewProps {
   onOpenTicket?: (tx: CoalTransaction) => void;
   onCheckInSchedule?: (schedule: ArrivalSchedule) => void;
   onDeleteTransaction?: (txId: string) => void;
+  onCreateBackdateTransaction?: (tx: CoalTransaction) => Promise<void> | void;
+  defaultOperatorName?: string;
 }
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
@@ -72,6 +74,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   onOpenTicket,
   onCheckInSchedule,
   onDeleteTransaction,
+  onCreateBackdateTransaction,
+  defaultOperatorName,
 }) => {
   // Modal & Expandable State
   const [selectedTimelineTx, setSelectedTimelineTx] = useState<CoalTransaction | null>(null);
@@ -3053,6 +3057,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       <SupplierPerformanceChart
         transactions={transactions}
         purchaseOrders={purchaseOrders}
+        onCreateBackdateTransaction={onCreateBackdateTransaction}
+        defaultOperatorName={defaultOperatorName}
       />
 
       {/* ========================================================================= */}

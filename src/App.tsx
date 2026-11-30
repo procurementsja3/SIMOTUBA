@@ -2159,6 +2159,88 @@ export default function App() {
     });
   };
 
+  // Shortcut Input Rit Susulan (Backdate) — langsung COMPLETED, update PO, Firebase & Google Sheets
+  const handleCreateBackdateTransaction = async (newTx: CoalTransaction) => {
+    if (!requireRole('ADMIN')) return;
+
+    const nowIso = new Date().toISOString();
+    const resolvedRit = resolveTransactionRitInfo(newTx, [newTx, ...transactions], schedules);
+    const finalTx: CoalTransaction = {
+      ...newTx,
+      status: 'COMPLETED',
+      ritCategory: newTx.ritCategory || resolvedRit.ritCategory,
+      ritRemarks: newTx.ritRemarks || resolvedRit.ritRemarks,
+      createdAt: newTx.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    const updatedTxs = [finalTx, ...transactions].sort((a, b) => {
+      const tA = new Date(a.gateInTime || a.createdAt || 0).getTime();
+      const tB = new Date(b.gateInTime || b.createdAt || 0).getTime();
+      return tB - tA;
+    });
+
+    const nettoKgAdded = finalTx.nettoWeight || Math.round((finalTx.nettoTons || 0) * 1000);
+    const targetPoId = finalTx.poId;
+    const targetPo = purchaseOrders.find((po) => po.id === targetPoId);
+    const nextReceivedTonnageKg = Math.round((targetPo?.receivedTonnage || 0) + nettoKgAdded);
+
+    const updatedPos = purchaseOrders.map((po) =>
+      po.id === targetPoId
+        ? { ...po, receivedTonnage: nextReceivedTonnageKg, updatedAt: nowIso }
+        : po
+    );
+
+    const txDateDisplay = (finalTx.gateInTime || '').slice(0, 10);
+    const auditEntry = buildAuditEntry(
+      'CREATE_BACKDATE_TRANSACTION',
+      'TRANSACTION',
+      finalTx.id,
+      `Input Rit Susulan ${finalTx.vehiclePlate} (${finalTx.supplierName}) Tgl ${txDateDisplay} · Netto ${(nettoKgAdded / 1000).toFixed(2)} Ton`,
+      `PO: ${finalTx.poNumber} · Tiket: ${finalTx.ticketNumber} · Berat Netto: ${nettoKgAdded.toLocaleString('id-ID')} kg`
+    );
+
+    storageService.markLocalUpserts('transaction', [finalTx.id]);
+    if (targetPo) {
+      storageService.markLocalUpserts('po', [targetPoId]);
+    }
+    setTransactions(updatedTxs);
+    setPurchaseOrders(updatedPos);
+    storageService.saveTransactions(updatedTxs);
+    storageService.savePurchaseOrders(updatedPos);
+    const nextLogs = appendLocalAuditLog(auditEntry);
+
+    const updatedPo = updatedPos.find((po) => po.id === targetPoId) || null;
+    void persistToSimotubaFirebase(
+      () =>
+        simotubaFirestoreService.saveTransactionBundle({
+          transaction: finalTx,
+          po: updatedPo,
+        }),
+      `Rit Susulan ${finalTx.vehiclePlate}`,
+      () => {
+        storageService.markCloudUpsertsAcked('transaction', [finalTx.id]);
+        if (updatedPo) {
+          storageService.markCloudUpsertsAcked('po', [updatedPo.id]);
+        }
+      }
+    );
+
+    showToast(
+      `Rit susulan ${finalTx.vehiclePlate} (${finalTx.supplierName}) tgl ${txDateDisplay} berhasil disimpan (+${(nettoKgAdded / 1000).toFixed(2)} Ton).`
+    );
+
+    promptSheetMutation({
+      title: `Simpan Rit Susulan (${finalTx.vehiclePlate}) ke Google Sheets?`,
+      description: `Menyimpan rit susulan tanggal ${txDateDisplay} (${finalTx.supplierName} · PO ${finalTx.poNumber} · +${nettoKgAdded.toLocaleString('id-ID')} kg) ke Google Spreadsheet.`,
+      affectedTabs: [SHEET_TABS.TRANSACTIONS, SHEET_TABS.PO, SHEET_TABS.AUDIT],
+      nextPos: updatedPos,
+      nextSchs: schedules,
+      nextTxs: updatedTxs,
+      nextLogs,
+    });
+  };
+
   // Update Transaction from Riwayat Operasional Batubara (Edit jam, berat, data armada, petugas)
   const handleUpdateTransaction = async (updatedTx: CoalTransaction) => {
     if (!requireRole('ADMIN')) return;
@@ -2639,6 +2721,12 @@ export default function App() {
               onOpenTicket={(tx) => setPrintingTx(tx)}
               onCheckInSchedule={handleScheduleCheckInDirect}
               onDeleteTransaction={handleDeleteTransaction}
+              onCreateBackdateTransaction={handleCreateBackdateTransaction}
+              defaultOperatorName={
+                firebaseUser?.displayName ||
+                firebaseUser?.email?.split('@')[0] ||
+                'Admin Operasional'
+              }
             />
           )}
 
