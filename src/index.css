@@ -518,21 +518,25 @@ nav.fixed.bottom-0 {
   box-shadow: 0 -2px 6px 0 rgba(0, 0, 0, 0.05);
 }
 
-/* Print Ticket Styles */
+/* Print Ticket & Weekly Report Styles */
 @media print {
   body * {
     visibility: hidden;
   }
-  #printable-ticket, #printable-ticket * {
+  #printable-ticket,
+  #printable-ticket *,
+  #printable-weekly-report,
+  #printable-weekly-report * {
     visibility: visible;
   }
-  #printable-ticket {
+  #printable-ticket,
+  #printable-weekly-report {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
     margin: 0;
-    padding: 24px;
+    padding: 20px;
     background: white !important;
     color: black !important;
   }
