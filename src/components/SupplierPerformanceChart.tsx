@@ -866,7 +866,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="pt-44 pb-2 overflow-x-auto">
+            <div className="pt-4 pb-2 overflow-x-auto">
               <div className="min-w-[420px] flex items-start gap-4 sm:gap-6 px-6 pb-3 border-b border-slate-300">
                 {deliveryPeriodData.map((item, idx) => {
                   const barHeightPct = Math.round(
@@ -889,7 +889,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                     >
                       {/* Hover Tooltip (lengkap dengan rincian per supplier) */}
                       <div
-                        className={`absolute bottom-full mb-2 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
+                        className={`absolute top-1 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
                       >
                         <span className="font-bold text-amber-800 leading-tight">{item.label}</span>
                         <span className="font-mono-num font-bold text-slate-900 leading-tight">
@@ -924,7 +924,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       </div>
 
                       {/* Dual Bar Container */}
-                      <div className="w-full max-w-[54px] flex items-end justify-center relative h-44">
+                      <div className="w-full max-w-[54px] flex items-end justify-center relative h-36">
                         {/* Overall Average Benchmark Guide */}
                         <div
                           className="absolute bottom-0 w-full rounded-t bg-slate-100 border-t-2 border-slate-300 transition-all duration-300"
@@ -1336,7 +1336,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="pt-44 pb-2 overflow-x-auto">
+            <div className="pt-4 pb-2 overflow-x-auto">
               <div className="min-w-[420px] flex items-start gap-4 sm:gap-6 px-6 pb-3 border-b border-slate-300">
                 {timelinePeriodData.map((item, idx) => {
                   const avgHeightPct = Math.round(
@@ -1359,7 +1359,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                     >
                       {/* Hover Tooltip (lengkap dengan rincian per supplier) */}
                       <div
-                        className={`absolute bottom-full mb-2 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
+                        className={`absolute top-1 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
                       >
                         <span className="font-bold text-sky-800 leading-tight">{item.label}</span>
                         <span className="font-mono-num font-bold text-slate-900 leading-tight">
@@ -1397,7 +1397,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       </div>
 
                       {/* Dual Bar Container */}
-                      <div className="w-full max-w-[54px] flex items-end justify-center relative h-44">
+                      <div className="w-full max-w-[54px] flex items-end justify-center relative h-36">
                         {/* Max Duration Background Guide */}
                         <div
                           className="absolute bottom-0 w-full rounded-t bg-slate-100 border-t-2 border-slate-300 transition-all duration-300"

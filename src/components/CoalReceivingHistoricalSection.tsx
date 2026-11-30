@@ -976,8 +976,8 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
             </div>
 
             {/* Dynamic Bar Chart Visualization */}
-            <div className="pt-36 pb-2 overflow-x-auto">
-              <div className="min-w-[420px] flex items-end gap-3 sm:gap-4 h-52 px-4 border-b border-slate-300">
+            <div className="pt-4 pb-2 overflow-x-auto">
+              <div className="min-w-[420px] flex items-end gap-3 sm:gap-4 h-44 px-4 border-b border-slate-300">
                 {historicalData.map((item, idx) => {
                   const actualHeightPct = Math.round((item.nettoTons / maxTon) * 100);
                   const targetHeightPct = Math.round((item.targetTons / maxTon) * 100);
@@ -993,7 +993,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                     <div key={item.id} className="flex-1 flex flex-col items-center justify-end h-full group relative">
                       {/* Tooltip on hover */}
                       <div
-                        className={`absolute bottom-full mb-2 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
+                        className={`absolute top-1 ${tooltipHorizontalAlign} z-30 hidden group-hover:flex flex-col items-start pointer-events-none whitespace-nowrap bg-white border border-slate-300 text-slate-900 text-[11px] px-3 py-2 rounded-lg shadow-lg ring-1 ring-slate-900/5 space-y-1`}
                       >
                         <span className="font-bold text-amber-800 leading-tight">{item.label}</span>
                         <span className="font-mono-num font-bold text-slate-900 leading-tight">
