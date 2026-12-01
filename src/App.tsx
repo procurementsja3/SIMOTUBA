@@ -264,6 +264,7 @@ export default function App() {
         storageService.markCloudDeletesAcked('outgoing', syncState.deleteOutgoingIds);
       } catch (err) {
         console.warn('Deferred flushPendingCloudSync (outgoing) failed:', err);
+        notifyCloudSyncError(err, 'Pengeluaran Batubara (coal_outgoing)');
       }
     }
   }, [notifyCloudSyncError]);
@@ -463,6 +464,7 @@ export default function App() {
           },
           onOutgoingError: (err) => {
             console.warn('Firestore coal_outgoing listener warning:', err);
+            notifyCloudSyncError(err, 'Pengeluaran Batubara (coal_outgoing)');
           },
         });
 
