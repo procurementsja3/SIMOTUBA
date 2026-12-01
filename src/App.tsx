@@ -132,6 +132,45 @@ export default function App() {
     }, 4500);
   }, []);
 
+  const lastCloudErrorToastAtRef = React.useRef<number>(0);
+
+  const notifyCloudSyncError = useCallback(
+    (err: unknown, contextLabel: string) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      const now = Date.now();
+      if (now - lastCloudErrorToastAtRef.current < 20000) return;
+
+      if (msg.includes('auth/unauthorized-domain')) {
+        lastCloudErrorToastAtRef.current = now;
+        showToast(
+          `Sinkronisasi antar-PC tertahan (${contextLabel}): daftarkan domain "${window.location.hostname}" di Firebase Authorized Domains (simotuba-bb).`
+        );
+      } else if (
+        msg.includes('permission-denied') ||
+        msg.includes('Missing or insufficient permissions')
+      ) {
+        lastCloudErrorToastAtRef.current = now;
+        showToast(
+          `Sinkronisasi antar-PC ditolak Firestore (${contextLabel}): periksa Firestore Rules di project simotuba-bb agar mengizinkan akses auth.`
+        );
+      } else if (
+        msg.includes('operation-not-allowed') ||
+        msg.includes('admin-restricted-operation')
+      ) {
+        lastCloudErrorToastAtRef.current = now;
+        showToast(
+          `Sinkronisasi antar-PC belum aktif: aktifkan Anonymous Sign-In di Firebase Authentication (simotuba-bb).`
+        );
+      } else if (!navigator.onLine) {
+        lastCloudErrorToastAtRef.current = now;
+        showToast(
+          `Koneksi internet terputus (${contextLabel}). Data tersimpan sementara lokal & akan otomatis dikirim saat online.`
+        );
+      }
+    },
+    [showToast]
+  );
+
   const persistToSimotubaFirebase = useCallback(
     async (op: () => Promise<void>, contextLabel: string, onSuccess?: () => void) => {
       try {
@@ -139,25 +178,10 @@ export default function App() {
         onSuccess?.();
       } catch (err) {
         console.warn(`Firestore sync (${contextLabel}) deferred to local outbox:`, err);
-        const msg = err instanceof Error ? err.message : String(err);
-        if (
-          msg.includes('permission-denied') ||
-          msg.includes('Missing or insufficient permissions')
-        ) {
-          console.error(
-            `Firestore permission denied (${contextLabel}): pastikan Firestore Rules di project simotuba-bb sudah di-Publish. Data lokal tetap tersimpan.`
-          );
-        } else if (
-          msg.includes('operation-not-allowed') ||
-          msg.includes('admin-restricted-operation')
-        ) {
-          console.error(
-            `Firebase Anonymous Auth disabled (${contextLabel}). Data lokal tetap tersimpan.`
-          );
-        }
+        notifyCloudSyncError(err, contextLabel);
       }
     },
-    []
+    [notifyCloudSyncError]
   );
 
   const flushPendingCloudSync = useCallback(async () => {
@@ -175,16 +199,19 @@ export default function App() {
     const currentPos = storageService.getPurchaseOrders();
     const currentSchs = storageService.getSchedules();
     const currentTxs = storageService.getTransactions();
+    const currentOutgoing = storageService.getCoalOutgoing();
 
     const poUpsertSet = new Set(syncState.upsertPoIds);
     const schUpsertSet = new Set(syncState.upsertScheduleIds);
     const txUpsertSet = new Set(syncState.upsertTransactionIds);
+    const outUpsertSet = new Set(syncState.upsertOutgoingIds);
 
     const upsertPos = currentPos.filter((p) => poUpsertSet.has(p.id));
     const upsertSchedules = currentSchs.filter((s) => schUpsertSet.has(s.id));
     const upsertTransactions = currentTxs.filter((t) => txUpsertSet.has(t.id));
+    const upsertOutgoing = currentOutgoing.filter((o) => outUpsertSet.has(o.id));
 
-    const hasPending =
+    const hasPendingCore =
       upsertPos.length > 0 ||
       upsertSchedules.length > 0 ||
       upsertTransactions.length > 0 ||
@@ -192,30 +219,56 @@ export default function App() {
       syncState.deleteScheduleIds.length > 0 ||
       syncState.deleteTransactionIds.length > 0;
 
-    if (!hasPending) return;
+    const hasPendingOutgoing =
+      upsertOutgoing.length > 0 || syncState.deleteOutgoingIds.length > 0;
 
-    try {
-      await simotubaFirestoreService.flushPendingOperations({
-        upsertPos,
-        upsertSchedules,
-        upsertTransactions,
-        deletePoIds: syncState.deletePoIds,
-        deleteScheduleIds: syncState.deleteScheduleIds,
-        deleteTransactionIds: syncState.deleteTransactionIds,
-      });
+    if (!hasPendingCore && !hasPendingOutgoing) return;
 
-      storageService.markCloudUpsertsAcked('po', upsertPos.map((p) => p.id));
-      storageService.markCloudUpsertsAcked('schedule', upsertSchedules.map((s) => s.id));
-      storageService.markCloudUpsertsAcked('transaction', upsertTransactions.map((t) => t.id));
-      storageService.markCloudDeletesAcked('po', syncState.deletePoIds);
-      storageService.markCloudDeletesAcked('schedule', syncState.deleteScheduleIds);
-      storageService.markCloudDeletesAcked('transaction', syncState.deleteTransactionIds);
-    } catch (err) {
-      console.warn('Deferred flushPendingCloudSync failed:', err);
+    if (hasPendingCore) {
+      try {
+        await simotubaFirestoreService.flushPendingOperations({
+          upsertPos,
+          upsertSchedules,
+          upsertTransactions,
+          deletePoIds: syncState.deletePoIds,
+          deleteScheduleIds: syncState.deleteScheduleIds,
+          deleteTransactionIds: syncState.deleteTransactionIds,
+        });
+
+        storageService.markCloudUpsertsAcked('po', upsertPos.map((p) => p.id));
+        storageService.markCloudUpsertsAcked('schedule', upsertSchedules.map((s) => s.id));
+        storageService.markCloudUpsertsAcked('transaction', upsertTransactions.map((t) => t.id));
+        storageService.markCloudDeletesAcked('po', syncState.deletePoIds);
+        storageService.markCloudDeletesAcked('schedule', syncState.deleteScheduleIds);
+        storageService.markCloudDeletesAcked('transaction', syncState.deleteTransactionIds);
+      } catch (err) {
+        console.warn('Deferred flushPendingCloudSync (core) failed:', err);
+        notifyCloudSyncError(err, 'Sinkronisasi Tertunda');
+      }
     }
-  }, []);
 
-  // Load initial local cache + connect silently to simotuba-bb Firestore via Anonymous Auth
+    if (hasPendingOutgoing) {
+      try {
+        await simotubaFirestoreService.flushPendingOperations({
+          upsertPos: [],
+          upsertSchedules: [],
+          upsertTransactions: [],
+          upsertOutgoing,
+          deletePoIds: [],
+          deleteScheduleIds: [],
+          deleteTransactionIds: [],
+          deleteOutgoingIds: syncState.deleteOutgoingIds,
+        });
+
+        storageService.markCloudUpsertsAcked('outgoing', upsertOutgoing.map((o) => o.id));
+        storageService.markCloudDeletesAcked('outgoing', syncState.deleteOutgoingIds);
+      } catch (err) {
+        console.warn('Deferred flushPendingCloudSync (outgoing) failed:', err);
+      }
+    }
+  }, [notifyCloudSyncError]);
+
+  // Load initial local cache + connect silently to simotuba-bb Firestore with auto-reconnect & tab-focus refresh
   useEffect(() => {
     const localPos = storageService.getPurchaseOrders();
     const localSchs = storageService.getSchedules();
@@ -239,10 +292,117 @@ export default function App() {
       }
     });
 
+    const sortPos = (list: PurchaseOrder[]) =>
+      [...list].sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+    const sortSchedules = (list: ArrivalSchedule[]) =>
+      [...list].sort(
+        (a, b) =>
+          new Date(b.createdAt || b.etaDateTime || 0).getTime() -
+          new Date(a.createdAt || a.etaDateTime || 0).getTime()
+      );
+    const sortTransactions = (list: CoalTransaction[]) =>
+      [...list].sort(
+        (a, b) => new Date(b.gateInTime || 0).getTime() - new Date(a.gateInTime || 0).getTime()
+      );
+    const sortOutgoing = (list: CoalOutgoingRecord[]) =>
+      [...list].sort(
+        (a, b) =>
+          new Date(b.date || b.createdAt || 0).getTime() -
+          new Date(a.date || a.createdAt || 0).getTime()
+      );
+
     let isDisposed = false;
     let unsubscribeFirestore: (() => void) | null = null;
+    let retryTimer: number | null = null;
+    let retryDelayMs = 5000;
+    let isConnecting = false;
+    let isRefreshing = false;
 
-    const initSimotubaFirestore = async () => {
+    const applyCloudSnapshot = (cloud: {
+      purchaseOrders: PurchaseOrder[];
+      schedules: ArrivalSchedule[];
+      transactions: CoalTransaction[];
+      coalOutgoing: CoalOutgoingRecord[] | null;
+    }) => {
+      if (isDisposed) return;
+
+      const latestLocalPos = storageService.getPurchaseOrders();
+      const latestLocalSchs = storageService.getSchedules();
+      const latestLocalTxs = storageService.getTransactions();
+      const latestLocalOut = storageService.getCoalOutgoing();
+
+      const cloudTxClean = sanitizeTransactionsForRemovedPo(cloud.transactions);
+      const cloudSchClean = sanitizeSchedulesForRemovedPo(cloud.schedules);
+      const cloudPoClean = sanitizePurchaseOrdersForRemovedPo(
+        cloud.purchaseOrders,
+        cloudTxClean.items
+      );
+
+      const cloudPoNorm = normalizePurchaseOrdersSupplier(cloudPoClean.items);
+      const cloudSchNorm = normalizeSchedulesSupplier(cloudSchClean.items);
+      const cloudTxNorm = normalizeTransactionsSupplier(cloudTxClean.items);
+
+      const poMerge = storageService.mergeCloudCollection('po', cloudPoNorm.items, latestLocalPos);
+      const schMerge = storageService.mergeCloudCollection('schedule', cloudSchNorm.items, latestLocalSchs);
+      const txMerge = storageService.mergeCloudCollection('transaction', cloudTxNorm.items, latestLocalTxs);
+
+      const nextPosMerged = sortPos(poMerge.merged);
+      const nextSchsMerged = sortSchedules(schMerge.merged);
+      const nextTxsMerged = sortTransactions(txMerge.merged);
+
+      setPurchaseOrders(nextPosMerged);
+      storageService.savePurchaseOrders(nextPosMerged);
+      setSchedules(nextSchsMerged);
+      storageService.saveSchedules(nextSchsMerged);
+      setTransactions(nextTxsMerged);
+      storageService.saveTransactions(nextTxsMerged);
+
+      if (cloud.coalOutgoing !== null) {
+        const outMerge = storageService.mergeCloudCollection(
+          'outgoing',
+          cloud.coalOutgoing,
+          latestLocalOut
+        );
+        const nextOutMerged = sortOutgoing(outMerge.merged);
+        setCoalOutgoing(nextOutMerged);
+        storageService.saveCoalOutgoing(nextOutMerged);
+      }
+
+      if (cloudPoNorm.changedIds.length > 0) {
+        storageService.markLocalUpserts('po', cloudPoNorm.changedIds);
+      }
+      if (cloudSchNorm.changedIds.length > 0) {
+        storageService.markLocalUpserts('schedule', cloudSchNorm.changedIds);
+      }
+      if (cloudTxNorm.changedIds.length > 0) {
+        storageService.markLocalUpserts('transaction', cloudTxNorm.changedIds);
+      }
+      if (cloudPoClean.removedIds.length > 0) {
+        storageService.markLocalDeletes('po', cloudPoClean.removedIds);
+      }
+      if (cloudSchClean.removedIds.length > 0) {
+        storageService.markLocalDeletes('schedule', cloudSchClean.removedIds);
+      }
+      if (cloudTxClean.removedIds.length > 0) {
+        storageService.markLocalDeletes('transaction', cloudTxClean.removedIds);
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (isDisposed || retryTimer !== null) return;
+      const delay = retryDelayMs;
+      retryDelayMs = Math.min(retryDelayMs * 2, 30000);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        void connectSimotubaFirestore();
+      }, delay);
+    };
+
+    const connectSimotubaFirestore = async () => {
+      if (isDisposed || isConnecting) return;
+      isConnecting = true;
       try {
         await ensureSimotubaAuth();
         if (isDisposed) return;
@@ -250,79 +410,13 @@ export default function App() {
         const cloud = await simotubaFirestoreService.fetchAllSnapshot();
         if (isDisposed) return;
 
-        // Read freshest local cache in case user saved data while auth/snapshot was in-flight
-        const latestLocalPos = storageService.getPurchaseOrders();
-        const latestLocalSchs = storageService.getSchedules();
-        const latestLocalTxs = storageService.getTransactions();
-
-        const sortPos = (list: PurchaseOrder[]) =>
-          [...list].sort(
-            (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-          );
-        const sortSchedules = (list: ArrivalSchedule[]) =>
-          [...list].sort(
-            (a, b) =>
-              new Date(b.createdAt || b.etaDateTime || 0).getTime() -
-              new Date(a.createdAt || a.etaDateTime || 0).getTime()
-          );
-        const sortTransactions = (list: CoalTransaction[]) =>
-          [...list].sort(
-            (a, b) => new Date(b.gateInTime || 0).getTime() - new Date(a.gateInTime || 0).getTime()
-          );
-
-        const cloudTxClean = sanitizeTransactionsForRemovedPo(cloud.transactions);
-        const cloudSchClean = sanitizeSchedulesForRemovedPo(cloud.schedules);
-        const cloudPoClean = sanitizePurchaseOrdersForRemovedPo(
-          cloud.purchaseOrders,
-          cloudTxClean.items
-        );
-
-        const cloudPoNorm = normalizePurchaseOrdersSupplier(cloudPoClean.items);
-        const cloudSchNorm = normalizeSchedulesSupplier(cloudSchClean.items);
-        const cloudTxNorm = normalizeTransactionsSupplier(cloudTxClean.items);
-
-        const poMerge = storageService.mergeCloudCollection('po', cloudPoNorm.items, latestLocalPos);
-        const schMerge = storageService.mergeCloudCollection('schedule', cloudSchNorm.items, latestLocalSchs);
-        const txMerge = storageService.mergeCloudCollection('transaction', cloudTxNorm.items, latestLocalTxs);
-
-        const nextPosMerged = sortPos(poMerge.merged);
-        const nextSchsMerged = sortSchedules(schMerge.merged);
-        const nextTxsMerged = sortTransactions(txMerge.merged);
-
-        setPurchaseOrders(nextPosMerged);
-        storageService.savePurchaseOrders(nextPosMerged);
-        setSchedules(nextSchsMerged);
-        storageService.saveSchedules(nextSchsMerged);
-        setTransactions(nextTxsMerged);
-        storageService.saveTransactions(nextTxsMerged);
-
-        // Queue any migrated cloud documents so Firestore itself is updated permanently
-        if (cloudPoNorm.changedIds.length > 0) {
-          storageService.markLocalUpserts('po', cloudPoNorm.changedIds);
-        }
-        if (cloudSchNorm.changedIds.length > 0) {
-          storageService.markLocalUpserts('schedule', cloudSchNorm.changedIds);
-        }
-        if (cloudTxNorm.changedIds.length > 0) {
-          storageService.markLocalUpserts('transaction', cloudTxNorm.changedIds);
-        }
-        if (cloudPoClean.removedIds.length > 0) {
-          storageService.markLocalDeletes('po', cloudPoClean.removedIds);
-        }
-        if (cloudSchClean.removedIds.length > 0) {
-          storageService.markLocalDeletes('schedule', cloudSchClean.removedIds);
-        }
-        if (cloudTxClean.removedIds.length > 0) {
-          storageService.markLocalDeletes('transaction', cloudTxClean.removedIds);
-        }
-
-        if (isDisposed) return;
-
-        // Push any unsynced local creates/updates/deletes up to Firestore
+        applyCloudSnapshot(cloud);
         void flushPendingCloudSync();
 
+        unsubscribeFirestore?.();
         unsubscribeFirestore = simotubaFirestoreService.subscribeAll({
           onPurchaseOrders: (nextPos) => {
+            if (isDisposed) return;
             const latestLocal = storageService.getPurchaseOrders();
             const latestTxs = storageService.getTransactions();
             const cleaned = sanitizePurchaseOrdersForRemovedPo(nextPos, latestTxs);
@@ -333,6 +427,7 @@ export default function App() {
             storageService.savePurchaseOrders(sorted);
           },
           onSchedules: (nextSchs) => {
+            if (isDisposed) return;
             const latestLocal = storageService.getSchedules();
             const cleaned = sanitizeSchedulesForRemovedPo(nextSchs);
             const norm = normalizeSchedulesSupplier(cleaned.items);
@@ -342,6 +437,7 @@ export default function App() {
             storageService.saveSchedules(sorted);
           },
           onTransactions: (nextTxs) => {
+            if (isDisposed) return;
             const latestLocal = storageService.getTransactions();
             const cleaned = sanitizeTransactionsForRemovedPo(nextTxs);
             const norm = normalizeTransactionsSupplier(cleaned.items);
@@ -350,35 +446,107 @@ export default function App() {
             setTransactions(sorted);
             storageService.saveTransactions(sorted);
           },
+          onCoalOutgoing: (nextOut) => {
+            if (isDisposed) return;
+            const latestLocal = storageService.getCoalOutgoing();
+            const { merged } = storageService.mergeCloudCollection('outgoing', nextOut, latestLocal);
+            const sorted = sortOutgoing(merged);
+            setCoalOutgoing(sorted);
+            storageService.saveCoalOutgoing(sorted);
+          },
           onError: (err) => {
-            console.warn('Firestore realtime listener warning:', err);
+            console.warn('Firestore realtime listener interrupted, scheduling reconnect:', err);
+            notifyCloudSyncError(err, 'Listener Real-Time');
+            unsubscribeFirestore?.();
+            unsubscribeFirestore = null;
+            scheduleReconnect();
+          },
+          onOutgoingError: (err) => {
+            console.warn('Firestore coal_outgoing listener warning:', err);
           },
         });
+
+        retryDelayMs = 5000;
       } catch (err) {
         console.warn('Simotuba Firebase init warning:', err);
-        const msg = err instanceof Error ? err.message : String(err);
-        if (msg.includes('operation-not-allowed') || msg.includes('admin-restricted-operation')) {
-          showToast(
-            'Mode lokal aktif: aktifkan Anonymous Sign-in di simotuba-bb bila butuh sinkron antar perangkat.'
-          );
-        }
+        notifyCloudSyncError(err, 'Koneksi Cloud');
+        scheduleReconnect();
+      } finally {
+        isConnecting = false;
       }
     };
 
-    initSimotubaFirestore();
+    const refreshFromCloud = async () => {
+      if (isDisposed || isRefreshing || !navigator.onLine) return;
+      if (!unsubscribeFirestore) {
+        void connectSimotubaFirestore();
+        return;
+      }
+      isRefreshing = true;
+      try {
+        await flushPendingCloudSync();
+        const cloud = await simotubaFirestoreService.fetchAllSnapshot();
+        if (!isDisposed) {
+          applyCloudSnapshot(cloud);
+        }
+      } catch (err) {
+        console.warn('Periodic cloud refresh warning:', err);
+      } finally {
+        isRefreshing = false;
+      }
+    };
+
+    void connectSimotubaFirestore();
 
     const handleOnline = () => {
-      void flushPendingCloudSync();
+      retryDelayMs = 5000;
+      void refreshFromCloud();
     };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshFromCloud();
+      }
+    };
+
+    const handleStorageSync = (e: StorageEvent) => {
+      if (!e.key) return;
+      if (e.key === 'coal_monitor_pos_v2') {
+        setPurchaseOrders(storageService.getPurchaseOrders());
+      } else if (e.key === 'coal_monitor_schedules_v2') {
+        setSchedules(storageService.getSchedules());
+      } else if (e.key === 'coal_monitor_transactions_v2') {
+        setTransactions(storageService.getTransactions());
+      } else if (e.key === 'coal_monitor_outgoing_v1') {
+        setCoalOutgoing(storageService.getCoalOutgoing());
+      }
+    };
+
+    const periodicSyncInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshFromCloud();
+      }
+    }, 45000);
+
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('storage', handleStorageSync);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       isDisposed = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      window.clearInterval(periodicSyncInterval);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('storage', handleStorageSync);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       unsubscribeAuth();
       unsubscribeFirestore?.();
     };
-  }, [showToast, flushPendingCloudSync]);
+  }, [flushPendingCloudSync, notifyCloudSyncError]);
 
   const buildAuditEntry = (
     action: string,
@@ -2441,7 +2609,13 @@ export default function App() {
       storageService.markLocalUpserts('schedule', nextSchs.map((s) => s.id));
       storageService.markLocalUpserts('transaction', nextTxs.map((t) => t.id));
 
-      const nextOutgoing = storageService.getCoalOutgoing();
+      const nextOutgoing = storageService.getCoalOutgoing().map((o) => ({
+        ...o,
+        createdAt: o.createdAt || nowIso,
+        updatedAt: nowIso,
+      }));
+      storageService.saveCoalOutgoing(nextOutgoing);
+      storageService.markLocalUpserts('outgoing', nextOutgoing.map((o) => o.id));
       setPurchaseOrders(nextPos);
       setSchedules(nextSchs);
       setTransactions(nextTxs);
@@ -2457,12 +2631,19 @@ export default function App() {
       );
 
       void persistToSimotubaFirebase(
-        () => simotubaFirestoreService.replaceAllCollections(nextPos, nextSchs, nextTxs),
+        () =>
+          simotubaFirestoreService.replaceAllCollections(
+            nextPos,
+            nextSchs,
+            nextTxs,
+            nextOutgoing
+          ),
         'Restore Backup JSON',
         () => {
           storageService.markCloudUpsertsAcked('po', nextPos.map((p) => p.id));
           storageService.markCloudUpsertsAcked('schedule', nextSchs.map((s) => s.id));
           storageService.markCloudUpsertsAcked('transaction', nextTxs.map((t) => t.id));
+          storageService.markCloudUpsertsAcked('outgoing', nextOutgoing.map((o) => o.id));
         }
       );
 
@@ -2535,8 +2716,16 @@ export default function App() {
       updatedAt: nowIso,
     };
     const next = [newRecord, ...coalOutgoing];
+    storageService.markLocalUpserts('outgoing', [newRecord.id]);
     setCoalOutgoing(next);
     storageService.saveCoalOutgoing(next);
+
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.saveCoalOutgoing([newRecord]),
+      `Pengeluaran ${newRecord.destinationUnit}`,
+      () => storageService.markCloudUpsertsAcked('outgoing', [newRecord.id])
+    );
+
     const nextLogs = appendLocalAuditLog(
       buildAuditEntry(
         'ADD_COAL_OUTGOING',
@@ -2563,22 +2752,34 @@ export default function App() {
   };
 
   const handleUpdateCoalOutgoing = (updated: CoalOutgoingRecord) => {
-    const next = coalOutgoing.map((r) => (r.id === updated.id ? updated : r));
+    const stampedUpdated: CoalOutgoingRecord = {
+      ...updated,
+      updatedAt: new Date().toISOString(),
+    };
+    const next = coalOutgoing.map((r) => (r.id === stampedUpdated.id ? stampedUpdated : r));
+    storageService.markLocalUpserts('outgoing', [stampedUpdated.id]);
     setCoalOutgoing(next);
     storageService.saveCoalOutgoing(next);
+
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.saveCoalOutgoing([stampedUpdated]),
+      `Update Pengeluaran ${stampedUpdated.destinationUnit}`,
+      () => storageService.markCloudUpsertsAcked('outgoing', [stampedUpdated.id])
+    );
+
     const nextLogs = appendLocalAuditLog(
       buildAuditEntry(
         'UPDATE_COAL_OUTGOING',
         'SYSTEM',
-        updated.id,
-        `Update Pengeluaran Batubara: ${updated.quantityKg.toLocaleString('id-ID')} Kg ke ${updated.destinationUnit} (${updated.shift})`
+        stampedUpdated.id,
+        `Update Pengeluaran Batubara: ${stampedUpdated.quantityKg.toLocaleString('id-ID')} Kg ke ${stampedUpdated.destinationUnit} (${stampedUpdated.shift})`
       )
     );
-    showToast(`Data pengeluaran batubara (${updated.destinationUnit}) berhasil diperbarui.`);
+    showToast(`Data pengeluaran batubara (${stampedUpdated.destinationUnit}) berhasil diperbarui.`);
 
     promptSheetMutation({
       title: 'Perbarui Data Pengeluaran & Rekap Boiler di Google Sheets?',
-      description: `Perbarui catatan pengeluaran ${updated.quantityKg.toLocaleString('id-ID')} Kg untuk ${updated.destinationUnit} (${updated.shift}) serta hitung ulang rekap Mingguan/Bulanan/Tahunan di Google Spreadsheet.`,
+      description: `Perbarui catatan pengeluaran ${stampedUpdated.quantityKg.toLocaleString('id-ID')} Kg untuk ${stampedUpdated.destinationUnit} (${stampedUpdated.shift}) serta hitung ulang rekap Mingguan/Bulanan/Tahunan di Google Spreadsheet.`,
       affectedTabs: [SHEET_TABS.OUTGOING, SHEET_TABS.OUTGOING_RECAP, SHEET_TABS.AUDIT],
       nextPos: purchaseOrders,
       nextSchs: schedules,
@@ -2592,8 +2793,16 @@ export default function App() {
   const handleDeleteCoalOutgoing = (id: string) => {
     const target = coalOutgoing.find((r) => r.id === id);
     const next = coalOutgoing.filter((r) => r.id !== id);
+    storageService.markLocalDeletes('outgoing', [id]);
     setCoalOutgoing(next);
     storageService.saveCoalOutgoing(next);
+
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.deleteCoalOutgoing(id),
+      `Hapus Pengeluaran ${target?.destinationUnit || id}`,
+      () => storageService.markCloudDeletesAcked('outgoing', [id])
+    );
+
     const nextLogs = target
       ? appendLocalAuditLog(
           buildAuditEntry(

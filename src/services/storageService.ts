@@ -39,18 +39,21 @@ const STORAGE_KEYS = {
   SYNC_STATE: 'coal_monitor_cloud_sync_state_v1',
 };
 
-export type SyncEntityKind = 'po' | 'schedule' | 'transaction';
+export type SyncEntityKind = 'po' | 'schedule' | 'transaction' | 'outgoing';
 
 export interface PendingCloudSyncState {
   upsertPoIds: string[];
   upsertScheduleIds: string[];
   upsertTransactionIds: string[];
+  upsertOutgoingIds: string[];
   deletePoIds: string[];
   deleteScheduleIds: string[];
   deleteTransactionIds: string[];
+  deleteOutgoingIds: string[];
   knownCloudPoIds: string[];
   knownCloudScheduleIds: string[];
   knownCloudTransactionIds: string[];
+  knownCloudOutgoingIds: string[];
   pendingClearAll: boolean;
 }
 
@@ -58,12 +61,15 @@ const createEmptySyncState = (): PendingCloudSyncState => ({
   upsertPoIds: [],
   upsertScheduleIds: [],
   upsertTransactionIds: [],
+  upsertOutgoingIds: [],
   deletePoIds: [],
   deleteScheduleIds: [],
   deleteTransactionIds: [],
+  deleteOutgoingIds: [],
   knownCloudPoIds: [],
   knownCloudScheduleIds: [],
   knownCloudTransactionIds: [],
+  knownCloudOutgoingIds: [],
   pendingClearAll: false,
 });
 
@@ -82,6 +88,13 @@ const getSyncKeyNames = (kind: SyncEntityKind) => {
       knownKey: 'knownCloudScheduleIds' as const,
     };
   }
+  if (kind === 'outgoing') {
+    return {
+      upsertKey: 'upsertOutgoingIds' as const,
+      deleteKey: 'deleteOutgoingIds' as const,
+      knownKey: 'knownCloudOutgoingIds' as const,
+    };
+  }
   return {
     upsertKey: 'upsertTransactionIds' as const,
     deleteKey: 'deleteTransactionIds' as const,
@@ -90,12 +103,6 @@ const getSyncKeyNames = (kind: SyncEntityKind) => {
 };
 
 const uniqueIds = (ids: string[]): string[] => Array.from(new Set(ids.filter(Boolean)));
-
-const parseTimestampMs = (val?: string): number => {
-  if (!val) return 0;
-  const ms = new Date(val).getTime();
-  return Number.isNaN(ms) ? 0 : ms;
-};
 
 const DEFAULT_SHEET_CONFIG: GoogleSheetConfig = {
   mode: 'SHEETS_API',
@@ -370,12 +377,15 @@ export const storageService = {
       state.upsertPoIds = [];
       state.upsertScheduleIds = [];
       state.upsertTransactionIds = [];
+      state.upsertOutgoingIds = [];
       state.deletePoIds = [];
       state.deleteScheduleIds = [];
       state.deleteTransactionIds = [];
+      state.deleteOutgoingIds = [];
       state.knownCloudPoIds = [];
       state.knownCloudScheduleIds = [];
       state.knownCloudTransactionIds = [];
+      state.knownCloudOutgoingIds = [];
     }
     this.saveSyncState(state);
   },
@@ -430,14 +440,9 @@ export const storageService = {
         continue;
       }
 
-      const localMs = parseTimestampMs(localItem.updatedAt || localItem.createdAt);
-      const cloudMs = parseTimestampMs(cloudItem.updatedAt || cloudItem.createdAt);
-      if (localMs > cloudMs) {
-        merged.push(localItem);
-        idsToPush.add(localItem.id);
-      } else {
-        merged.push(cloudItem);
-      }
+      // No pending local edit: always accept authoritative cloud state from other PCs
+      // (prevents client clock skew between PCs from rejecting incoming cloud updates)
+      merged.push(cloudItem);
     }
 
     // 2. Preserve local items not returned by cloud if:

@@ -9,6 +9,8 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  Firestore,
   collection,
   doc,
   getDocs,
@@ -19,7 +21,12 @@ import {
   Unsubscribe,
 } from 'firebase/firestore';
 import appletFirebaseConfig from '../../firebase-applet-config.json';
-import { PurchaseOrder, ArrivalSchedule, CoalTransaction } from '../types/coal';
+import {
+  PurchaseOrder,
+  ArrivalSchedule,
+  CoalTransaction,
+  CoalOutgoingRecord,
+} from '../types/coal';
 import { normalizeSupplierName } from '../utils/supplierUtils';
 
 // =========================================================================
@@ -95,9 +102,19 @@ function getOrInitSimotubaApp(): FirebaseApp {
   return existing || initializeApp(simotubaFirebaseConfig, SIMOTUBA_APP_NAME);
 }
 
+function getOrInitSimotubaDb(app: FirebaseApp): Firestore {
+  try {
+    return initializeFirestore(app, {
+      experimentalAutoDetectLongPolling: true,
+    });
+  } catch {
+    return getFirestore(app);
+  }
+}
+
 const simotubaApp = getOrInitSimotubaApp();
 export const simotubaAuth = getAuth(simotubaApp);
-export const simotubaDb = getFirestore(simotubaApp);
+export const simotubaDb = getOrInitSimotubaDb(simotubaApp);
 
 let pendingAnonSignIn: Promise<User> | null = null;
 
@@ -119,6 +136,7 @@ const COLLECTIONS = {
   PO: 'purchase_orders',
   SCHEDULES: 'arrival_schedules',
   TRANSACTIONS: 'coal_transactions',
+  OUTGOING: 'coal_outgoing',
 } as const;
 
 function sanitizeDocId(rawId: string): string {
@@ -183,12 +201,17 @@ export const simotubaFirestoreService = {
     purchaseOrders: PurchaseOrder[];
     schedules: ArrivalSchedule[];
     transactions: CoalTransaction[];
+    coalOutgoing: CoalOutgoingRecord[] | null;
   }> {
     await ensureSimotubaAuth();
-    const [poSnap, schSnap, txSnap] = await Promise.all([
+    const [poSnap, schSnap, txSnap, outSnap] = await Promise.all([
       getDocs(collection(simotubaDb, COLLECTIONS.PO)),
       getDocs(collection(simotubaDb, COLLECTIONS.SCHEDULES)),
       getDocs(collection(simotubaDb, COLLECTIONS.TRANSACTIONS)),
+      getDocs(collection(simotubaDb, COLLECTIONS.OUTGOING)).catch((err) => {
+        console.warn('Firestore coal_outgoing fetch skipped:', err);
+        return null;
+      }),
     ]);
 
     const purchaseOrders = poSnap.docs.map((d) => ({
@@ -215,14 +238,29 @@ export const simotubaFirestoreService = {
       (a, b) => new Date(b.gateInTime || 0).getTime() - new Date(a.gateInTime || 0).getTime()
     );
 
-    return { purchaseOrders, schedules, transactions };
+    const coalOutgoing = outSnap
+      ? outSnap.docs
+          .map((d) => ({
+            ...(d.data() as CoalOutgoingRecord),
+            id: d.id,
+          }))
+          .sort(
+            (a, b) =>
+              new Date(b.date || b.createdAt || 0).getTime() -
+              new Date(a.date || a.createdAt || 0).getTime()
+          )
+      : null;
+
+    return { purchaseOrders, schedules, transactions, coalOutgoing };
   },
 
   subscribeAll(callbacks: {
     onPurchaseOrders: (pos: PurchaseOrder[]) => void;
     onSchedules: (schs: ArrivalSchedule[]) => void;
     onTransactions: (txs: CoalTransaction[]) => void;
+    onCoalOutgoing?: (records: CoalOutgoingRecord[]) => void;
     onError: (err: unknown) => void;
+    onOutgoingError?: (err: unknown) => void;
   }): Unsubscribe {
     const unsubPo = onSnapshot(
       collection(simotubaDb, COLLECTIONS.PO),
@@ -271,10 +309,36 @@ export const simotubaFirestoreService = {
       callbacks.onError
     );
 
+    const unsubOut = callbacks.onCoalOutgoing
+      ? onSnapshot(
+          collection(simotubaDb, COLLECTIONS.OUTGOING),
+          (snap) => {
+            const items = snap.docs.map((d) => ({
+              ...(d.data() as CoalOutgoingRecord),
+              id: d.id,
+            }));
+            items.sort(
+              (a, b) =>
+                new Date(b.date || b.createdAt || 0).getTime() -
+                new Date(a.date || a.createdAt || 0).getTime()
+            );
+            callbacks.onCoalOutgoing?.(items);
+          },
+          (err) => {
+            if (callbacks.onOutgoingError) {
+              callbacks.onOutgoingError(err);
+            } else {
+              console.warn('Firestore coal_outgoing listener warning:', err);
+            }
+          }
+        )
+      : () => {};
+
     return () => {
       unsubPo();
       unsubSch();
       unsubTx();
+      unsubOut();
     };
   },
 
@@ -394,16 +458,39 @@ export const simotubaFirestoreService = {
     );
   },
 
+  async saveCoalOutgoing(records: CoalOutgoingRecord[]): Promise<void> {
+    const now = new Date().toISOString();
+    await commitBatchedOps(
+      records.map((rec) => ({
+        type: 'set',
+        col: COLLECTIONS.OUTGOING,
+        id: rec.id,
+        data: cleanForFirestore({
+          ...rec,
+          createdAt: rec.createdAt || now,
+          updatedAt: rec.updatedAt || now,
+        }) as unknown as Record<string, unknown>,
+      }))
+    );
+  },
+
+  async deleteCoalOutgoing(recordId: string): Promise<void> {
+    await ensureSimotubaAuth();
+    await deleteDoc(doc(simotubaDb, COLLECTIONS.OUTGOING, sanitizeDocId(recordId)));
+  },
+
   async flushPendingOperations(params: {
     upsertPos: PurchaseOrder[];
     upsertSchedules: ArrivalSchedule[];
     upsertTransactions: CoalTransaction[];
+    upsertOutgoing?: CoalOutgoingRecord[];
     deletePoIds: string[];
     deleteScheduleIds: string[];
     deleteTransactionIds: string[];
+    deleteOutgoingIds?: string[];
   }): Promise<void> {
     const now = new Date().toISOString();
-    const ops: Parameters<typeof commitBatchedOps>[0] = [
+    const coreOps: Parameters<typeof commitBatchedOps>[0] = [
       ...params.upsertPos.map((po) => ({
         type: 'set' as const,
         col: COLLECTIONS.PO,
@@ -453,7 +540,32 @@ export const simotubaFirestoreService = {
         id,
       })),
     ];
-    await commitBatchedOps(ops);
+
+    if (coreOps.length > 0) {
+      await commitBatchedOps(coreOps);
+    }
+
+    const outgoingOps: Parameters<typeof commitBatchedOps>[0] = [
+      ...(params.upsertOutgoing || []).map((rec) => ({
+        type: 'set' as const,
+        col: COLLECTIONS.OUTGOING,
+        id: rec.id,
+        data: cleanForFirestore({
+          ...rec,
+          createdAt: rec.createdAt || now,
+          updatedAt: rec.updatedAt || now,
+        }) as unknown as Record<string, unknown>,
+      })),
+      ...(params.deleteOutgoingIds || []).map((id) => ({
+        type: 'delete' as const,
+        col: COLLECTIONS.OUTGOING,
+        id,
+      })),
+    ];
+
+    if (outgoingOps.length > 0) {
+      await commitBatchedOps(outgoingOps);
+    }
   },
 
   async deleteTransactionBundle(params: {
@@ -562,11 +674,12 @@ export const simotubaFirestoreService = {
   async replaceAllCollections(
     purchaseOrders: PurchaseOrder[],
     schedules: ArrivalSchedule[],
-    transactions: CoalTransaction[]
+    transactions: CoalTransaction[],
+    coalOutgoing: CoalOutgoingRecord[] = []
   ): Promise<void> {
     await this.clearAllCollections();
     const now = new Date().toISOString();
-    const ops: Parameters<typeof commitBatchedOps>[0] = [
+    const coreOps: Parameters<typeof commitBatchedOps>[0] = [
       ...purchaseOrders.map((po) => ({
         type: 'set' as const,
         col: COLLECTIONS.PO,
@@ -601,18 +714,25 @@ export const simotubaFirestoreService = {
         }) as unknown as Record<string, unknown>,
       })),
     ];
-    await commitBatchedOps(ops);
+    await commitBatchedOps(coreOps);
+
+    if (coalOutgoing.length > 0) {
+      await this.saveCoalOutgoing(coalOutgoing).catch((err) => {
+        console.warn('Firestore replace coal_outgoing warning:', err);
+      });
+    }
   },
 
   async clearAllCollections(): Promise<void> {
     await ensureSimotubaAuth();
-    const [poSnap, schSnap, txSnap] = await Promise.all([
+    const [poSnap, schSnap, txSnap, outSnap] = await Promise.all([
       getDocs(collection(simotubaDb, COLLECTIONS.PO)),
       getDocs(collection(simotubaDb, COLLECTIONS.SCHEDULES)),
       getDocs(collection(simotubaDb, COLLECTIONS.TRANSACTIONS)),
+      getDocs(collection(simotubaDb, COLLECTIONS.OUTGOING)).catch(() => null),
     ]);
 
-    const ops: Parameters<typeof commitBatchedOps>[0] = [
+    const coreOps: Parameters<typeof commitBatchedOps>[0] = [
       ...poSnap.docs.map((d) => ({
         type: 'delete' as const,
         col: COLLECTIONS.PO,
@@ -629,6 +749,18 @@ export const simotubaFirestoreService = {
         id: d.id,
       })),
     ];
-    await commitBatchedOps(ops);
+    await commitBatchedOps(coreOps);
+
+    if (outSnap && outSnap.docs.length > 0) {
+      await commitBatchedOps(
+        outSnap.docs.map((d) => ({
+          type: 'delete' as const,
+          col: COLLECTIONS.OUTGOING,
+          id: d.id,
+        }))
+      ).catch((err) => {
+        console.warn('Firestore clear coal_outgoing warning:', err);
+      });
+    }
   },
 };
