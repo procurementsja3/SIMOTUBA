@@ -100,6 +100,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   const [colDate, setColDate] = useState('');
   const [colTicket, setColTicket] = useState('');
   const [colPlateDriver, setColPlateDriver] = useState('');
+  const [colRitase, setColRitase] = useState('');
   const [colPoSupplier, setColPoSupplier] = useState('');
   const [colSj, setColSj] = useState('');
   const [colSjWeight, setColSjWeight] = useState('');
@@ -367,6 +368,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     colDate.trim() ||
       colTicket.trim() ||
       colPlateDriver.trim() ||
+      colRitase.trim() ||
       colPoSupplier.trim() ||
       colSj.trim() ||
       colSjWeight.trim() ||
@@ -384,6 +386,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     setColDate('');
     setColTicket('');
     setColPlateDriver('');
+    setColRitase('');
     setColPoSupplier('');
     setColSj('');
     setColSjWeight('');
@@ -437,6 +440,13 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
         const pq = colPlateDriver.toLowerCase().trim();
         const combined = `${tx.vehiclePlate || ''} ${tx.driverName || ''} ${tx.transporterName || ''}`.toLowerCase();
         if (!combined.includes(pq)) return false;
+      }
+
+      // Filter kolom: Ritase
+      if (colRitase.trim()) {
+        const ritq = colRitase.toLowerCase().trim();
+        const combined = `${ritInfo.ritCategory} rit ${ritInfo.ritNumber} ${ritInfo.ritRemarks}`.toLowerCase();
+        if (!combined.includes(ritq)) return false;
       }
 
       // Filter kolom: PO & Supplier
@@ -532,6 +542,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     colDate,
     colTicket,
     colPlateDriver,
+    colRitase,
     colPoSupplier,
     colSj,
     colSjWeight,
@@ -602,6 +613,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     colDate,
     colTicket,
     colPlateDriver,
+    colRitase,
     colPoSupplier,
     colSj,
     colSjWeight,
@@ -962,6 +974,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                 <th className="py-3 px-3">Tgl Kedatangan</th>
                 <th className="py-3 px-3">No Tiket & Antrean</th>
                 <th className="py-3 px-3">No Polisi / Driver</th>
+                <th className="py-3 px-3 whitespace-nowrap">Ritase</th>
                 <th className="py-3 px-3">PO & Supplier</th>
                 <th className="py-3 px-3">No. Surat Jalan (SJ)</th>
                 <th className="py-3 px-3 text-right">Berat Surat Jalan</th>
@@ -1039,6 +1052,29 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         onClick={() => setColPlateDriver('')}
                         className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
                         title="Hapus filter nopol/driver"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </th>
+
+                <th className="px-2 py-2 font-normal normal-case">
+                  <div className="relative flex items-center">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={colRitase}
+                      onChange={(e) => setColRitase(e.target.value)}
+                      placeholder="Cari Ritase..."
+                      className="w-full min-w-[92px] pl-6 pr-5 py-1 text-[11px] rounded border border-slate-300 bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs"
+                    />
+                    {colRitase && (
+                      <button
+                        type="button"
+                        onClick={() => setColRitase('')}
+                        className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
+                        title="Hapus filter ritase"
                       >
                         ×
                       </button>
@@ -1317,7 +1353,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
             <tbody className="divide-y divide-slate-800/80 text-slate-300">
               {filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={15} className="py-8 text-center text-slate-500">
+                  <td colSpan={16} className="py-8 text-center text-slate-500">
                     Tidak ada transaksi yang cocok dengan filter pencarian.
                   </td>
                 </tr>
@@ -1382,6 +1418,15 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                           {tx.vehiclePlate}
                         </span>
                         <div className="text-[11px] text-slate-300 font-medium mt-0.5">{tx.driverName}</div>
+                      </td>
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 text-[11px] font-bold rounded border font-mono-num ${ritBadgeClass}`}
+                          title={ritInfo.ritRemarks}
+                        >
+                          {ritInfo.ritCategory}
+                        </span>
                       </td>
 
                       <td className="py-3 px-3">
