@@ -44,6 +44,7 @@ import { computePoOperationalSummary } from '../utils/poStatusUtils';
 import {
   StockSafetyConfig,
   UsageWindowMode,
+  StockChartPeriodMode,
   DEFAULT_STOCK_SAFETY_CONFIG,
   loadStockSafetyConfig,
   saveStockSafetyConfig,
@@ -110,6 +111,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [stockSafetyConfig, setStockSafetyConfig] = useState<StockSafetyConfig>(() =>
     loadStockSafetyConfig()
   );
+  const [stockChartPeriod, setStockChartPeriod] = useState<StockChartPeriodMode>('ALL');
   const [isSafetyConfigOpen, setIsSafetyConfigOpen] = useState<boolean>(false);
   const [draftSafetyStock, setDraftSafetyStock] = useState<string>(() =>
     String(loadStockSafetyConfig().safetyStockTons)
@@ -316,9 +318,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         allCompleted,
         coalOutgoing,
         stockSafetyConfig.usageWindow,
-        stockSafetyConfig.safetyStockTons
+        stockSafetyConfig.safetyStockTons,
+        stockChartPeriod
       ),
-    [allCompleted, coalOutgoing, stockSafetyConfig.usageWindow, stockSafetyConfig.safetyStockTons]
+    [
+      allCompleted,
+      coalOutgoing,
+      stockSafetyConfig.usageWindow,
+      stockSafetyConfig.safetyStockTons,
+      stockChartPeriod,
+    ]
   );
 
   const validCalorieList = completedToday
@@ -1864,11 +1873,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
 
-        {/* Line Chart: Tren Saldo Stok vs Pemakaian Harian */}
+        {/* Line Chart: Tren Saldo Stok vs Pemakaian */}
         <StockVsUsageLineChart
           series={stockVsUsageSeries}
           safetyStockTons={stockEndurance.safetyStockTons}
           usageWindow={stockSafetyConfig.usageWindow}
+          periodMode={stockChartPeriod}
+          onChangePeriodMode={setStockChartPeriod}
           onOpenOutgoing={() => onNavigate('coal-outgoing')}
         />
 

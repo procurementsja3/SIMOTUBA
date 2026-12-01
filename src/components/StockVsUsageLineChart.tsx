@@ -1,11 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
-import { StockVsUsageSeriesResult, UsageWindowMode } from '../utils/stockEnduranceUtils';
+import { ChevronDown, TrendingUp } from 'lucide-react';
+import {
+  StockChartPeriodMode,
+  StockVsUsageSeriesResult,
+  UsageWindowMode,
+} from '../utils/stockEnduranceUtils';
 
 interface StockVsUsageLineChartProps {
   series: StockVsUsageSeriesResult;
   safetyStockTons: number;
   usageWindow: UsageWindowMode;
+  periodMode: StockChartPeriodMode;
+  onChangePeriodMode: (mode: StockChartPeriodMode) => void;
   onOpenOutgoing?: () => void;
 }
 
@@ -39,12 +45,17 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
   series,
   safetyStockTons,
   usageWindow,
+  periodMode,
+  onChangePeriodMode,
   onOpenOutgoing,
 }) => {
-  const [isExpanded, setIsExpanded] = useState(true);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const chartWrapperRef = useRef<HTMLDivElement | null>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+
+  useEffect(() => {
+    setHoveredIdx(null);
+  }, [periodMode, usageWindow]);
 
   useEffect(() => {
     const el = chartWrapperRef.current;
@@ -74,7 +85,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
 
     window.addEventListener('resize', updateWidth);
     return () => window.removeEventListener('resize', updateWidth);
-  }, [isExpanded]);
+  }, []);
 
   const chartWidth = Math.max(MIN_CHART_WIDTH, measuredWidth);
   const plotWidth = chartWidth - PAD_LEFT - PAD_RIGHT;
@@ -178,16 +189,43 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
   const safetyBadgeText = `Min ${safetyStockTons.toLocaleString('id-ID')} T`;
   const safetyBadgeWidth = Math.max(78, Math.round(safetyBadgeText.length * 6.8 + 16));
 
-  const windowBadgeText =
-    usageWindow === '7D'
-      ? windowFallbackUsed
-        ? '7 Hari Terakhir Data'
-        : '7 Hari Terakhir'
-      : usageWindow === '30D'
+  const windowSubBadgeText =
+    periodMode === 'ALL' && usageWindow !== 'ALL'
+      ? usageWindow === '7D'
         ? windowFallbackUsed
+          ? '7 Hari Terakhir Data'
+          : '7 Hari Terakhir'
+        : windowFallbackUsed
           ? '30 Hari Terakhir Data'
           : '30 Hari Terakhir'
-        : 'Seluruh Periode';
+      : null;
+
+  const usageLegendLabel =
+    periodMode === 'WEEKLY'
+      ? 'Pemakaian (Ton/Mgg)'
+      : periodMode === 'MONTHLY'
+        ? 'Pemakaian (Ton/Bln)'
+        : periodMode === 'YEARLY'
+          ? 'Pemakaian (Ton/Thn)'
+          : 'Pemakaian (Ton/Hr)';
+
+  const incomingTooltipLabel =
+    periodMode === 'WEEKLY'
+      ? 'Penerimaan Minggu Ini'
+      : periodMode === 'MONTHLY'
+        ? 'Penerimaan Bulan Ini'
+        : periodMode === 'YEARLY'
+          ? 'Penerimaan Tahun Ini'
+          : 'Penerimaan Hari Ini';
+
+  const footerHintText =
+    periodMode === 'WEEKLY'
+      ? 'Arahkan kursor ke titik grafik untuk detail mingguan'
+      : periodMode === 'MONTHLY'
+        ? 'Arahkan kursor ke titik grafik untuk detail bulanan'
+        : periodMode === 'YEARLY'
+          ? 'Arahkan kursor ke titik grafik untuk detail tahunan'
+          : 'Arahkan kursor ke titik grafik untuk detail harian';
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
@@ -198,9 +236,25 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
             <TrendingUp className="w-3.5 h-3.5 text-lime-700 shrink-0" />
             <span>Grafik Tren Saldo Stok vs Pemakaian</span>
           </div>
-          <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-            {windowBadgeText}
-          </span>
+          <div className="relative inline-flex items-center">
+            <select
+              aria-label="Filter Periode Grafik Tren Saldo Stok"
+              value={periodMode}
+              onChange={(e) => onChangePeriodMode(e.target.value as StockChartPeriodMode)}
+              className="appearance-none text-[11px] font-semibold pl-2.5 pr-7 py-1 rounded-md bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-300 focus:outline-none focus:ring-1 focus:ring-lime-600 focus:border-lime-600 transition-colors cursor-pointer"
+            >
+              <option value="ALL">Seluruh Periode</option>
+              <option value="WEEKLY">Mingguan</option>
+              <option value="MONTHLY">Bulanan</option>
+              <option value="YEARLY">Tahunan</option>
+            </select>
+            <ChevronDown className="w-3 h-3 text-slate-600 pointer-events-none absolute right-2" />
+          </div>
+          {windowSubBadgeText && (
+            <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+              {windowSubBadgeText}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700">
@@ -210,7 +264,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3.5 h-0.5 rounded-full bg-blue-600 inline-block" />
-            <span>Pemakaian (Ton/Hr)</span>
+            <span>{usageLegendLabel}</span>
           </span>
           {safetyStockTons > 0 && (
             <span className="inline-flex items-center gap-1.5 text-red-700">
@@ -218,28 +272,10 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
               <span>Batas Min ({safetyStockTons.toLocaleString('id-ID')} T)</span>
             </span>
           )}
-          <button
-            type="button"
-            onClick={() => setIsExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10.5px] font-bold text-slate-700 transition-colors cursor-pointer"
-          >
-            {isExpanded ? (
-              <>
-                <span>Sembunyikan</span>
-                <ChevronUp className="w-3 h-3" />
-              </>
-            ) : (
-              <>
-                <span>Tampilkan</span>
-                <ChevronDown className="w-3 h-3" />
-              </>
-            )}
-          </button>
         </div>
       </div>
 
-      {isExpanded && (
-        <div className="p-3 sm:p-4 bg-white">
+      <div className="p-3 sm:p-4 bg-white">
           {!geometry || points.length === 0 ? (
             <div className="py-8 text-center text-xs text-slate-500">
               Belum ada data penerimaan atau pemakaian batubara untuk ditampilkan pada grafik.
@@ -366,6 +402,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                   {/* Data Point Dots (visible for compact point counts or on active/event points) */}
                   {geometry.coords.map((c) => {
                     const isActive = hoveredIdx === c.idx;
+                    const isSinglePoint = geometry.coords.length === 1;
                     const showRegularDot =
                       points.length <= 24 || c.point.incomingTons > 0 || c.point.usageTons > 0 || c.idx === points.length - 1;
 
@@ -375,20 +412,37 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                           <circle
                             cx={c.x}
                             cy={c.yStock}
-                            r={isActive ? 5.5 : 3.6}
+                            r={isActive ? 6 : isSinglePoint ? 5.2 : 3.6}
                             fill={c.point.isBelowSafety ? '#dc2626' : '#65a30d'}
                             stroke="#ffffff"
-                            strokeWidth={isActive ? 2 : 1.5}
+                            strokeWidth={isActive || isSinglePoint ? 2 : 1.5}
                           />
+                        )}
+                        {isSinglePoint && (
+                          <text
+                            x={c.x}
+                            y={Math.max(PAD_TOP + 12, c.yStock - 10)}
+                            textAnchor="middle"
+                            fill="#3f6212"
+                            fontSize="11"
+                            fontWeight="700"
+                            className="font-mono-num"
+                          >
+                            {c.point.stockBalanceTons.toLocaleString('id-ID', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{' '}
+                            Ton
+                          </text>
                         )}
                         {(showRegularDot || isActive) && (
                           <circle
                             cx={c.x}
                             cy={c.yUsage}
-                            r={isActive ? 5 : 3.1}
+                            r={isActive ? 5.5 : isSinglePoint ? 4.5 : 3.1}
                             fill="#2563eb"
                             stroke="#ffffff"
-                            strokeWidth={isActive ? 2 : 1.25}
+                            strokeWidth={isActive || isSinglePoint ? 2 : 1.25}
                           />
                         )}
                       </g>
@@ -493,7 +547,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                     </div>
                     {activeCoord.point.incomingTons > 0 && (
                       <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                        <span className="font-sans text-slate-500">Penerimaan Hari Ini</span>
+                        <span className="font-sans text-slate-500">{incomingTooltipLabel}</span>
                         <span className="font-bold text-emerald-700">
                           +
                           {activeCoord.point.incomingTons.toLocaleString('id-ID', {
@@ -542,14 +596,13 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                   </button>
                 ) : (
                   <span className="text-[10.5px] text-slate-500">
-                    Arahkan kursor ke titik grafik untuk detail harian
+                    {footerHintText}
                   </span>
                 )}
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { CoalOutgoingRecord } from '../types/coal';
 
 export type UsageWindowMode = 'ALL' | '7D' | '30D';
+export type StockChartPeriodMode = 'ALL' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 export type StockEnduranceLevel = 'SAFE' | 'WARNING' | 'CRITICAL' | 'NO_USAGE';
 
 export interface StockSafetyConfig {
@@ -297,6 +298,36 @@ const getTxNettoKg = (tx: {
   return 0;
 };
 
+const getIsoWeekRange = (d: Date) => {
+  const target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const dayNum = (target.getDay() + 6) % 7; // Monday = 0, Sunday = 6
+  const monday = new Date(target);
+  monday.setDate(target.getDate() - dayNum);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+
+  const thursday = new Date(monday);
+  thursday.setDate(monday.getDate() + 3);
+  const isoYear = thursday.getFullYear();
+  const firstThursday = new Date(isoYear, 0, 4);
+  const firstDayNum = (firstThursday.getDay() + 6) % 7;
+  const firstMonday = new Date(firstThursday);
+  firstMonday.setDate(firstThursday.getDate() - firstDayNum);
+  const isoWeek =
+    1 + Math.round((monday.getTime() - firstMonday.getTime()) / (7 * 24 * 60 * 60 * 1000));
+
+  return {
+    weekKey: `${isoYear}-W${String(isoWeek).padStart(2, '0')}`,
+    isoYear,
+    isoWeek,
+    start: monday,
+    end: sunday,
+  };
+};
+
+const formatDdMm = (d: Date): string =>
+  `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+
 export function buildStockVsUsageSeries(
   completedTransactions: Array<{
     weighOutTime?: string;
@@ -310,7 +341,8 @@ export function buildStockVsUsageSeries(
   }>,
   coalOutgoing: CoalOutgoingRecord[],
   windowMode: UsageWindowMode,
-  safetyStockTons: number
+  safetyStockTons: number,
+  periodMode: StockChartPeriodMode = 'ALL'
 ): StockVsUsageSeriesResult {
   const incomingByDateKg = new Map<string, number>();
   const usageByDateKg = new Map<string, number>();
@@ -376,8 +408,8 @@ export function buildStockVsUsageSeries(
     }
   }
 
-  // Ensure at least 2 points so a line segment always renders cleanly
-  if (fullTimelineKeys.length === 1) {
+  // Ensure at least 2 points for daily view so a line segment always renders cleanly
+  if (periodMode === 'ALL' && fullTimelineKeys.length === 1) {
     const prevDate = new Date(firstDate);
     prevDate.setDate(prevDate.getDate() - 1);
     fullTimelineKeys.unshift(formatLocalYmd(prevDate));
@@ -385,7 +417,7 @@ export function buildStockVsUsageSeries(
 
   // Compute exact cumulative stock balance across the full timeline
   let runningBalanceKg = 0;
-  const fullPoints: StockVsUsagePoint[] = fullTimelineKeys.map((dateKey) => {
+  const dailyRecords = fullTimelineKeys.map((dateKey) => {
     const inKg = incomingByDateKg.get(dateKey) || 0;
     const outKg = usageByDateKg.get(dateKey) || 0;
     runningBalanceKg += inKg - outKg;
@@ -406,15 +438,119 @@ export function buildStockVsUsageSeries(
     const stockBalanceTons = Number((runningBalanceKg / 1000).toFixed(2));
     return {
       dateKey,
-      shortLabel,
-      fullLabel,
-      incomingTons: Number((inKg / 1000).toFixed(2)),
-      usageTons: Number((outKg / 1000).toFixed(2)),
-      stockBalanceTons,
-      isBelowSafety:
-        stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+      date: d,
+      inKg,
+      outKg,
+      closingBalanceKg: runningBalanceKg,
+      point: {
+        dateKey,
+        shortLabel,
+        fullLabel,
+        incomingTons: Number((inKg / 1000).toFixed(2)),
+        usageTons: Number((outKg / 1000).toFixed(2)),
+        stockBalanceTons,
+        isBelowSafety:
+          stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+      } as StockVsUsagePoint,
     };
   });
+
+  // Grouped period aggregation: Mingguan / Bulanan / Tahunan
+  if (periodMode === 'WEEKLY' || periodMode === 'MONTHLY' || periodMode === 'YEARLY') {
+    interface PeriodBucket {
+      key: string;
+      shortLabel: string;
+      fullLabel: string;
+      inKg: number;
+      outKg: number;
+      closingBalanceKg: number;
+    }
+
+    const buckets = new Map<string, PeriodBucket>();
+    const spansMultipleYears = firstDate.getFullYear() !== latestDate.getFullYear();
+
+    dailyRecords.forEach((rec) => {
+      const d = rec.date;
+      if (!d) return;
+
+      let key = rec.dateKey;
+      let shortLabel = rec.point.shortLabel;
+      let fullLabel = rec.point.fullLabel;
+
+      if (periodMode === 'WEEKLY') {
+        const w = getIsoWeekRange(d);
+        key = w.weekKey;
+        shortLabel = spansMultipleYears
+          ? `Mgg ${w.isoWeek} '${String(w.isoYear).slice(-2)}`
+          : `Mgg ${w.isoWeek}`;
+        fullLabel = `Minggu ${w.isoWeek} (${formatDdMm(w.start)} - ${formatDdMm(w.end)}/${w.end.getFullYear()})`;
+      } else if (periodMode === 'MONTHLY') {
+        const year = d.getFullYear();
+        const month = d.getMonth();
+        key = `${year}-${String(month + 1).padStart(2, '0')}`;
+        const monthStart = new Date(year, month, 1);
+        shortLabel = monthStart.toLocaleDateString('id-ID', {
+          month: 'short',
+          year: 'numeric',
+        });
+        fullLabel = monthStart.toLocaleDateString('id-ID', {
+          month: 'long',
+          year: 'numeric',
+        });
+      } else {
+        const year = d.getFullYear();
+        key = String(year);
+        shortLabel = String(year);
+        fullLabel = `Tahun ${year}`;
+      }
+
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.inKg += rec.inKg;
+        existing.outKg += rec.outKg;
+        existing.closingBalanceKg = rec.closingBalanceKg;
+      } else {
+        buckets.set(key, {
+          key,
+          shortLabel,
+          fullLabel,
+          inKg: rec.inKg,
+          outKg: rec.outKg,
+          closingBalanceKg: rec.closingBalanceKg,
+        });
+      }
+    });
+
+    const groupedPoints: StockVsUsagePoint[] = Array.from(buckets.values()).map((b) => {
+      const stockBalanceTons = Number((b.closingBalanceKg / 1000).toFixed(2));
+      return {
+        dateKey: b.key,
+        shortLabel: b.shortLabel,
+        fullLabel: b.fullLabel,
+        incomingTons: Number((b.inKg / 1000).toFixed(2)),
+        usageTons: Number((b.outKg / 1000).toFixed(2)),
+        stockBalanceTons,
+        isBelowSafety:
+          stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+      };
+    });
+
+    const totalUsageInSeriesTons = Number(
+      groupedPoints.reduce((acc, p) => acc + p.usageTons, 0).toFixed(2)
+    );
+    const totalIncomingInSeriesTons = Number(
+      groupedPoints.reduce((acc, p) => acc + p.incomingTons, 0).toFixed(2)
+    );
+
+    return {
+      points: groupedPoints,
+      windowFallbackUsed: false,
+      totalUsageInSeriesTons,
+      totalIncomingInSeriesTons,
+    };
+  }
+
+  const fullPoints = dailyRecords.map((r) => r.point);
 
   // Apply window filter (7D / 30D / ALL) while preserving exact cumulative stock balances
   let points = fullPoints;
