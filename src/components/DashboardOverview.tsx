@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction, CoalOutgoingRecord, ActiveTab } from '../types/coal';
 import { calculateDuration, getOperationalTimeline } from '../utils/timeUtils';
-import { resolveTransactionRitInfo } from '../utils/ritUtils';
+import { resolveTransactionRitInfo, getScheduleRitDetails } from '../utils/ritUtils';
 import { formatDisplayTicketNumber } from '../utils/ticketUtils';
 import { TransactionTimelineModal } from './TransactionTimelineModal';
 import { CoalReceivingHistoricalSection } from './CoalReceivingHistoricalSection';
@@ -371,6 +371,29 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         const schDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
         const diffMs = todayMid - schDate.getTime();
         const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+        const ritInfo = getScheduleRitDetails(s, schedules);
+
+        const samePoSameDateSchedules = schedules
+          .filter((other) => {
+            if (other.status === 'CANCELLED') return false;
+            if (other.poId !== s.poId) return false;
+            const otherDate = other.etaDateTime
+              ? other.etaDateTime.includes('T')
+                ? other.etaDateTime.split('T')[0]
+                : other.etaDateTime.slice(0, 10)
+              : '';
+            return otherDate === dateStr;
+          })
+          .sort((a, b) => {
+            const ritA = getScheduleRitDetails(a, schedules).ritNumber;
+            const ritB = getScheduleRitDetails(b, schedules).ritNumber;
+            if (ritA !== ritB) return ritA - ritB;
+            return (a.id || '').localeCompare(b.id || '');
+          });
+
+        const dailyIdx = samePoSameDateSchedules.findIndex((other) => other.id === s.id);
+        const dailyRitIndex = dailyIdx >= 0 ? dailyIdx + 1 : 1;
+        const dailyRitTotal = Math.max(1, samePoSameDateSchedules.length);
 
         return {
           ...s,
@@ -378,9 +401,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           isToday: diffDays === 0,
           isOverdue: diffDays > 0,
           formattedEtaDate: `${String(schDate.getDate()).padStart(2, '0')}/${String(schDate.getMonth() + 1).padStart(2, '0')}/${schDate.getFullYear()}`,
+          ritInfo,
+          dailyRitIndex,
+          dailyRitTotal,
         };
       })
-      .sort((a, b) => b.diffDays - a.diffDays);
+      .sort((a, b) => {
+        if (b.diffDays !== a.diffDays) return b.diffDays - a.diffDays;
+        const poCmp = (a.poNumber || '').localeCompare(b.poNumber || '');
+        if (poCmp !== 0) return poCmp;
+        return a.ritInfo.ritNumber - b.ritInfo.ritNumber;
+      });
   }, [schedules, transactions]);
 
   const overdueDaysCount = useMemo(() => {
@@ -1928,27 +1959,52 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {isAlertExpanded && (
             <div className="pt-2 border-t border-amber-200/80 space-y-2.5">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                {overdueDeliveryAlerts.map((sch) => (
+                {overdueDeliveryAlerts.map((sch) => {
+                  const ritColorSlot = ((sch.dailyRitIndex - 1) % 3) + 1;
+                  const ritBadgeClass =
+                    ritColorSlot === 1
+                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                      : ritColorSlot === 2
+                        ? 'bg-sky-100 text-sky-900 border-sky-300'
+                        : 'bg-indigo-100 text-indigo-900 border-indigo-300';
+
+                  return (
                   <div
                     key={sch.id}
                     className="p-3 bg-white border border-amber-300 rounded-lg shadow-xs space-y-2 hover:border-amber-400 transition-all"
                   >
-                    <div className="flex items-start justify-between gap-1.5">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-extrabold font-mono-num border shadow-2xs shrink-0 ${ritBadgeClass}`}
+                            title={sch.ritInfo.ritRemarks}
+                          >
+                            {sch.ritInfo.ritCategory}
+                          </span>
+                          {sch.dailyRitTotal > 1 && sch.dailyRitIndex !== sch.ritInfo.ritNumber && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 font-mono-num shrink-0">
+                              Rit {sch.dailyRitIndex}/{sch.dailyRitTotal}
+                            </span>
+                          )}
+                        </div>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wide border shadow-xs shrink-0 ${
+                          sch.isOverdue
+                            ? 'bg-rose-50 text-rose-800 border-rose-300 font-bold'
+                            : 'bg-amber-50 text-amber-900 border-amber-300 font-bold'
+                        }`}>
+                          {sch.isOverdue ? `Terlambat ${sch.diffDays} Hari` : 'Jadwal Hari Ini (Belum Tiba)'}
+                        </span>
+                      </div>
+
                       <div className="min-w-0">
                         <div className="text-xs font-mono font-bold text-amber-900">
                           PO: {sch.poNumber}
                         </div>
-                        <div className="text-xs font-bold text-slate-900 truncate">
+                        <div className="text-xs font-bold text-slate-900 truncate" title={sch.supplierName}>
                           {sch.supplierName}
                         </div>
                       </div>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold tracking-wide border shadow-xs shrink-0 ${
-                        sch.isOverdue
-                          ? 'bg-rose-50 text-rose-800 border-rose-300 font-bold'
-                          : 'bg-amber-50 text-amber-900 border-amber-300 font-bold'
-                      }`}>
-                        {sch.isOverdue ? `Terlambat ${sch.diffDays} Hari` : 'Jadwal Hari Ini (Belum Tiba)'}
-                      </span>
                     </div>
 
                     <div className="text-[11px] text-slate-600 space-y-0.5 pt-1 border-t border-slate-100">
@@ -1958,6 +2014,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                           <span>Tanggal Seharusnya:</span>
                         </span>
                         <strong className="text-slate-900 font-mono-num font-bold">{sch.formattedEtaDate}</strong>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 shrink-0">Urutan Ritase:</span>
+                        <strong className="text-slate-900 font-mono-num font-bold text-right">
+                          {sch.ritInfo.ritCategory}
+                        </strong>
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-slate-500 shrink-0">Estimasi Muatan:</span>
@@ -1991,7 +2053,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
