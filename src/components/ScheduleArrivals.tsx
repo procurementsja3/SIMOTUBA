@@ -38,6 +38,118 @@ import { extractRitNumberFromText } from '../utils/ritUtils';
 
 export const MAX_SCHEDULES_PER_PO = 100;
 
+interface SupplierColorTheme {
+  dot: string;
+  pillIdle: string;
+  pillIdleText: string;
+  pillIdleBadge: string;
+  pillActive: string;
+  pillActiveBadge: string;
+  tableBadge: string;
+  tableIcon: string;
+  cardAccent: string;
+  summaryBar: string;
+}
+
+const SUPPLIER_COLOR_PALETTE: SupplierColorTheme[] = [
+  {
+    dot: 'bg-blue-600',
+    pillIdle: 'bg-blue-50 hover:bg-blue-100 border-blue-300 hover:border-blue-500',
+    pillIdleText: 'text-blue-950!',
+    pillIdleBadge: 'bg-blue-600 text-white! border-blue-700',
+    pillActive: 'bg-blue-600 hover:bg-blue-700 border-blue-700 ring-2 ring-blue-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-blue-800! border-blue-200',
+    tableBadge: 'bg-blue-50 border-blue-300 text-blue-950!',
+    tableIcon: 'text-blue-600!',
+    cardAccent: 'border-l-4 border-l-blue-600',
+    summaryBar: 'bg-blue-50 border-blue-300 text-blue-950!',
+  },
+  {
+    dot: 'bg-emerald-600',
+    pillIdle: 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 hover:border-emerald-500',
+    pillIdleText: 'text-emerald-950!',
+    pillIdleBadge: 'bg-emerald-600 text-white! border-emerald-700',
+    pillActive: 'bg-emerald-600 hover:bg-emerald-700 border-emerald-700 ring-2 ring-emerald-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-emerald-800! border-emerald-200',
+    tableBadge: 'bg-emerald-50 border-emerald-300 text-emerald-950!',
+    tableIcon: 'text-emerald-600!',
+    cardAccent: 'border-l-4 border-l-emerald-600',
+    summaryBar: 'bg-emerald-50 border-emerald-300 text-emerald-950!',
+  },
+  {
+    dot: 'bg-violet-600',
+    pillIdle: 'bg-violet-50 hover:bg-violet-100 border-violet-300 hover:border-violet-500',
+    pillIdleText: 'text-violet-950!',
+    pillIdleBadge: 'bg-violet-600 text-white! border-violet-700',
+    pillActive: 'bg-violet-600 hover:bg-violet-700 border-violet-700 ring-2 ring-violet-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-violet-800! border-violet-200',
+    tableBadge: 'bg-violet-50 border-violet-300 text-violet-950!',
+    tableIcon: 'text-violet-600!',
+    cardAccent: 'border-l-4 border-l-violet-600',
+    summaryBar: 'bg-violet-50 border-violet-300 text-violet-950!',
+  },
+  {
+    dot: 'bg-rose-600',
+    pillIdle: 'bg-rose-50 hover:bg-rose-100 border-rose-300 hover:border-rose-500',
+    pillIdleText: 'text-rose-950!',
+    pillIdleBadge: 'bg-rose-600 text-white! border-rose-700',
+    pillActive: 'bg-rose-600 hover:bg-rose-700 border-rose-700 ring-2 ring-rose-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-rose-800! border-rose-200',
+    tableBadge: 'bg-rose-50 border-rose-300 text-rose-950!',
+    tableIcon: 'text-rose-600!',
+    cardAccent: 'border-l-4 border-l-rose-600',
+    summaryBar: 'bg-rose-50 border-rose-300 text-rose-950!',
+  },
+  {
+    dot: 'bg-orange-600',
+    pillIdle: 'bg-orange-50 hover:bg-orange-100 border-orange-300 hover:border-orange-500',
+    pillIdleText: 'text-orange-950!',
+    pillIdleBadge: 'bg-orange-600 text-white! border-orange-700',
+    pillActive: 'bg-orange-600 hover:bg-orange-700 border-orange-700 ring-2 ring-orange-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-orange-800! border-orange-200',
+    tableBadge: 'bg-orange-50 border-orange-300 text-orange-950!',
+    tableIcon: 'text-orange-600!',
+    cardAccent: 'border-l-4 border-l-orange-600',
+    summaryBar: 'bg-orange-50 border-orange-300 text-orange-950!',
+  },
+  {
+    dot: 'bg-teal-600',
+    pillIdle: 'bg-teal-50 hover:bg-teal-100 border-teal-300 hover:border-teal-500',
+    pillIdleText: 'text-teal-950!',
+    pillIdleBadge: 'bg-teal-600 text-white! border-teal-700',
+    pillActive: 'bg-teal-600 hover:bg-teal-700 border-teal-700 ring-2 ring-teal-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-teal-800! border-teal-200',
+    tableBadge: 'bg-teal-50 border-teal-300 text-teal-950!',
+    tableIcon: 'text-teal-600!',
+    cardAccent: 'border-l-4 border-l-teal-600',
+    summaryBar: 'bg-teal-50 border-teal-300 text-teal-950!',
+  },
+  {
+    dot: 'bg-indigo-600',
+    pillIdle: 'bg-indigo-50 hover:bg-indigo-100 border-indigo-300 hover:border-indigo-500',
+    pillIdleText: 'text-indigo-950!',
+    pillIdleBadge: 'bg-indigo-600 text-white! border-indigo-700',
+    pillActive: 'bg-indigo-600 hover:bg-indigo-700 border-indigo-700 ring-2 ring-indigo-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-indigo-800! border-indigo-200',
+    tableBadge: 'bg-indigo-50 border-indigo-300 text-indigo-950!',
+    tableIcon: 'text-indigo-600!',
+    cardAccent: 'border-l-4 border-l-indigo-600',
+    summaryBar: 'bg-indigo-50 border-indigo-300 text-indigo-950!',
+  },
+  {
+    dot: 'bg-cyan-600',
+    pillIdle: 'bg-cyan-50 hover:bg-cyan-100 border-cyan-300 hover:border-cyan-500',
+    pillIdleText: 'text-cyan-950!',
+    pillIdleBadge: 'bg-cyan-600 text-white! border-cyan-700',
+    pillActive: 'bg-cyan-600 hover:bg-cyan-700 border-cyan-700 ring-2 ring-cyan-300 shadow-xs',
+    pillActiveBadge: 'bg-white text-cyan-800! border-cyan-200',
+    tableBadge: 'bg-cyan-50 border-cyan-300 text-cyan-950!',
+    tableIcon: 'text-cyan-600!',
+    cardAccent: 'border-l-4 border-l-cyan-600',
+    summaryBar: 'bg-cyan-50 border-cyan-300 text-cyan-950!',
+  },
+];
+
 interface MultiRowItem {
   id: string;
   etaDateTime: string;
@@ -726,6 +838,36 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     );
   })();
   const totalBreakdownRits = supplierRitBreakdown.reduce((acc, s) => acc + s.ritCount, 0);
+
+  // Warna konsisten per supplier (berdasarkan daftar unik supplier di seluruh jadwal agar warna tidak berubah saat filter)
+  const supplierColorMap = useMemo(() => {
+    const uniqueNames = Array.from(
+      new Set(
+        schedules.map((sch) => ((sch.supplierName || '').trim() || 'Tanpa Supplier').toLowerCase())
+      )
+    ).sort((a, b) => a.localeCompare(b, 'id'));
+
+    const map = new Map<string, SupplierColorTheme>();
+    uniqueNames.forEach((key, idx) => {
+      map.set(key, SUPPLIER_COLOR_PALETTE[idx % SUPPLIER_COLOR_PALETTE.length]);
+    });
+    return map;
+  }, [schedules]);
+
+  const getSupplierColor = (supplierName?: string): SupplierColorTheme => {
+    const key = ((supplierName || '').trim() || 'Tanpa Supplier').toLowerCase();
+    return supplierColorMap.get(key) || SUPPLIER_COLOR_PALETTE[0];
+  };
+
+  const selectedSupplierBreakdown = useMemo(() => {
+    if (!colSearchSupplier.trim()) return null;
+    const key = colSearchSupplier.trim().toLowerCase();
+    return (
+      supplierRitBreakdown.find(
+        (item) => item.supplierName.trim().toLowerCase() === key
+      ) || null
+    );
+  }, [colSearchSupplier, supplierRitBreakdown]);
 
   // Filtered schedules for table view & mobile cards, sorted by Tgl ETA
   const filteredSchedules = supplierBreakdownSchedules
@@ -1690,65 +1832,105 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
         </div>
       </div>
 
-      {/* Breakdown Ritase Per Supplier (Klik untuk filter cepat per supplier) */}
+      {/* Breakdown Ritase Per Supplier (Klik untuk filter cepat per supplier dengan warna pembeda) */}
       {isSupplierBreakdownOpen && supplierRitBreakdown.length > 0 && (
-        <div className="bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 shadow-2xs flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 uppercase tracking-wide mr-1">
-            <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            <span>Breakdown Supplier:</span>
-          </div>
+        <div className="bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 shadow-2xs space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 uppercase tracking-wide mr-1">
+              <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>Breakdown Supplier:</span>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setColSearchSupplier('')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-              !colSearchSupplier
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
-            }`}
-          >
-            <span>Semua</span>
-            <span
-              className={`font-mono-num font-bold px-1.5 py-0.5 rounded text-[10.5px] ${
+            <button
+              type="button"
+              onClick={() => setColSearchSupplier('')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
                 !colSearchSupplier
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-white text-slate-800 border border-slate-200'
+                  ? 'bg-slate-700 hover:bg-slate-600 border-slate-700 ring-2 ring-slate-300 shadow-xs'
+                  : 'bg-slate-50 hover:bg-slate-100 border-slate-300'
               }`}
             >
-              {totalBreakdownRits} Rit
-            </span>
-          </button>
-
-          {supplierRitBreakdown.map((item) => {
-            const isSelected =
-              colSearchSupplier.trim().toLowerCase() === item.supplierName.trim().toLowerCase();
-            return (
-              <button
-                key={item.supplierName}
-                type="button"
-                onClick={() =>
-                  setColSearchSupplier(isSelected ? '' : item.supplierName)
-                }
-                title={`${item.supplierName}: ${item.ritCount} Rit (${(item.totalKg / 1000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton) · On Progress: ${item.onProgressCount} · Selesai: ${item.completedCount}. Klik untuk filter tabel.`}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
-                  isSelected
-                    ? 'bg-amber-500 text-slate-950 border-amber-600 font-bold shadow-2xs'
-                    : 'bg-slate-50 hover:bg-amber-50 text-slate-800 border-slate-300 hover:border-amber-400'
+              <span className={!colSearchSupplier ? 'text-white! font-bold' : 'text-slate-700!'}>
+                Semua
+              </span>
+              <span
+                className={`font-mono-num font-bold px-1.5 py-0.5 rounded text-[10.5px] border ${
+                  !colSearchSupplier
+                    ? 'bg-amber-400 text-slate-950! border-amber-500'
+                    : 'bg-white text-slate-800! border-slate-200'
                 }`}
               >
-                <span className="max-w-[200px] truncate">{item.supplierName}</span>
-                <span
-                  className={`font-mono-num font-bold px-1.5 py-0.5 rounded text-[10.5px] ${
-                    isSelected
-                      ? 'bg-slate-950 text-amber-400'
-                      : 'bg-white text-amber-900 border border-amber-200'
+                {totalBreakdownRits} Rit
+              </span>
+            </button>
+
+            {supplierRitBreakdown.map((item) => {
+              const isSelected =
+                colSearchSupplier.trim().toLowerCase() === item.supplierName.trim().toLowerCase();
+              const color = getSupplierColor(item.supplierName);
+              return (
+                <button
+                  key={item.supplierName}
+                  type="button"
+                  onClick={() =>
+                    setColSearchSupplier(isSelected ? '' : item.supplierName)
+                  }
+                  title={`${item.supplierName}: ${item.ritCount} Rit · On Progress: ${item.onProgressCount} · Selesai: ${item.completedCount}. Klik untuk lihat detail jadwal supplier ini.`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                    isSelected ? color.pillActive : color.pillIdle
                   }`}
                 >
-                  {item.ritCount} Rit
-                </span>
-              </button>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isSelected ? 'bg-white' : color.dot
+                    }`}
+                  />
+                  <span
+                    className={`max-w-[200px] truncate ${
+                      isSelected ? 'text-white! font-bold' : color.pillIdleText
+                    }`}
+                  >
+                    {item.supplierName}
+                  </span>
+                  <span
+                    className={`font-mono-num font-bold px-1.5 py-0.5 rounded text-[10.5px] border ${
+                      isSelected ? color.pillActiveBadge : color.pillIdleBadge
+                    }`}
+                  >
+                    {item.ritCount} Rit
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedSupplierBreakdown && (() => {
+            const activeColor = getSupplierColor(selectedSupplierBreakdown.supplierName);
+            return (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg border text-[11.5px] ${activeColor.summaryBar}`}
+              >
+                <div className="flex flex-wrap items-center gap-2 font-semibold">
+                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${activeColor.dot}`} />
+                  <span className="font-bold">Detail Filter Aktif: {selectedSupplierBreakdown.supplierName}</span>
+                  <span className="opacity-50">•</span>
+                  <span className="font-mono-num font-bold">{selectedSupplierBreakdown.ritCount} Rit</span>
+                  <span className="opacity-50">•</span>
+                  <span>On Progress: <strong className="font-mono-num">{selectedSupplierBreakdown.onProgressCount}</strong></span>
+                  <span className="opacity-50">•</span>
+                  <span>Selesai: <strong className="font-mono-num">{selectedSupplierBreakdown.completedCount}</strong></span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setColSearchSupplier('')}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/90 hover:bg-white border border-slate-300 text-[11px] font-bold text-slate-700 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Tampilkan Semua</span>
+                </button>
+              </div>
             );
-          })}
+          })()}
         </div>
       )}
 
@@ -1892,13 +2074,14 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             const linkedTx = getLinkedTransaction(sch);
             const isTodayEta = isScheduleEtaToday(sch);
 
+            const supplierColor = getSupplierColor(sch.supplierName);
             return (
               <div
                 key={sch.id}
                 className={`rounded-xl p-4 space-y-3 shadow-xs border ${
                   isTodayEta
                     ? 'bg-gradient-to-br from-amber-50 via-amber-100/75 to-amber-50 border-amber-400 ring-1 ring-amber-300/70'
-                    : 'bg-white border-slate-300'
+                    : `bg-white border-slate-300 ${supplierColor.cardAccent}`
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -1914,8 +2097,15 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-xs font-bold text-slate-900 mt-0.5">{sch.supplierName}</div>
-                    <div className="text-[10px] font-mono text-slate-500">{sch.id}</div>
+                    <div className="mt-1">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-bold ${supplierColor.tableBadge}`}
+                      >
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${supplierColor.dot}`} />
+                        <span>{sch.supplierName}</span>
+                      </span>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">{sch.id}</div>
                   </div>
                   <div className="text-right shrink-0">
                     <span className={`inline-block px-2 py-0.5 text-[10px] rounded border ${badge.badgeStyle}`}>
@@ -2318,11 +2508,19 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         <span className="text-slate-800 font-medium">{sch.estimatedTruckCount || 1} Armada</span>
                       </td>
 
-                      <td className="py-2.5 px-2 font-sans max-w-[165px]">
-                        <div className="text-slate-900 font-bold flex items-start gap-1.5 text-[11px] leading-snug" title={sch.supplierName}>
-                          <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                          <span className="break-words">{sch.supplierName}</span>
-                        </div>
+                      <td className="py-2.5 px-2 font-sans max-w-[185px]">
+                        {(() => {
+                          const supplierColor = getSupplierColor(sch.supplierName);
+                          return (
+                            <div
+                              className={`inline-flex items-start gap-1.5 px-2 py-1 rounded-md border font-bold text-[11px] leading-snug max-w-full ${supplierColor.tableBadge}`}
+                              title={sch.supplierName}
+                            >
+                              <Building2 className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${supplierColor.tableIcon}`} />
+                              <span className="break-words">{sch.supplierName}</span>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-2.5 px-2 font-sans">
@@ -3210,7 +3408,17 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                 </div>
                 <div>
                   <span className="text-slate-400 block text-xs">Supplier:</span>
-                  <span className="font-semibold text-white truncate block text-sm sm:text-base">{editingSchedule.supplierName}</span>
+                  {(() => {
+                    const supplierColor = getSupplierColor(editingSchedule.supplierName);
+                    return (
+                      <span
+                        className={`inline-flex items-center gap-1.5 mt-0.5 px-2 py-0.5 rounded-md border font-bold text-xs sm:text-sm max-w-full ${supplierColor.tableBadge}`}
+                      >
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${supplierColor.dot}`} />
+                        <span className="truncate">{editingSchedule.supplierName}</span>
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
 
