@@ -157,6 +157,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [colSearchSupplier, setColSearchSupplier] = useState('');
   const [colSearchStatus, setColSearchStatus] = useState('');
   const [colSearchRemarks, setColSearchRemarks] = useState('');
+  const [isSupplierBreakdownOpen, setIsSupplierBreakdownOpen] = useState(true);
 
   const isAnyColFilterActive = Boolean(
     colSearchId ||
@@ -608,82 +609,132 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     return seqMap;
   }, [schedules]);
 
-  // Filtered schedules for table view & mobile cards, sorted by Tgl ETA
-  const filteredSchedules = schedules
-    .filter((sch) => {
-      const effStatus = getEffectiveScheduleStatus(sch);
+  // Helper pencocokan filter selain filter Supplier (dipakai untuk daftar tabel & breakdown per supplier)
+  const matchesNonSupplierFilters = (sch: ArrivalSchedule): boolean => {
+    const effStatus = getEffectiveScheduleStatus(sch);
 
-      // 1. Top Bar Status Filter
-      if (statusFilter !== 'ALL') {
-        if (statusFilter === 'IN_PROCESS') {
-          if (!OPERATIONAL_PROGRESS_STATUSES.has(effStatus) || effStatus === 'COMPLETED' || effStatus === 'REJECTED') {
-            return false;
-          }
-        } else if (effStatus !== statusFilter) {
+    // 1. Top Bar Status Filter
+    if (statusFilter !== 'ALL') {
+      if (statusFilter === 'IN_PROCESS') {
+        if (!OPERATIONAL_PROGRESS_STATUSES.has(effStatus) || effStatus === 'COMPLETED' || effStatus === 'REJECTED') {
           return false;
         }
+      } else if (effStatus !== statusFilter) {
+        return false;
       }
+    }
 
-      // 3. Col Search: ID Jadwal
-      if (colSearchId) {
-        const q = colSearchId.toLowerCase().trim();
-        if (!sch.id.toLowerCase().includes(q)) return false;
+    // 3. Col Search: ID Jadwal
+    if (colSearchId) {
+      const q = colSearchId.toLowerCase().trim();
+      if (!sch.id.toLowerCase().includes(q)) return false;
+    }
+
+    // 4. Col Search: Nomor PO & Kuota
+    if (colSearchPo) {
+      const q = colSearchPo.toLowerCase().trim();
+      if (!sch.poNumber.toLowerCase().includes(q)) return false;
+    }
+
+    // 5. Col Search: Tanggal Estimasi Tiba (ETA)
+    if (colSearchEta) {
+      const q = colSearchEta.toLowerCase().trim();
+      const rawEta = sch.etaDateTime || '';
+      const formattedEta = formatDateOnly(rawEta).toLowerCase();
+      if (!rawEta.toLowerCase().includes(q) && !formattedEta.includes(q)) return false;
+    }
+
+    // 6. Col Search: Estimasi Berat Muatan (Kg)
+    if (colSearchTonnage) {
+      const q = colSearchTonnage.toLowerCase().trim().replace(/[,.]/g, '');
+      const rawTon = String(sch.estimatedTonnage);
+      const formattedTon = Number(sch.estimatedTonnage).toLocaleString('id-ID');
+      const tonVal = (Number(sch.estimatedTonnage) / 1000).toString();
+      if (!rawTon.includes(q) && !formattedTon.includes(colSearchTonnage.trim()) && !tonVal.includes(q)) return false;
+    }
+
+    // 7. Col Search: Estimasi Ritase
+    if (colSearchTruck) {
+      const q = colSearchTruck.trim();
+      const truckCount = String(sch.estimatedTruckCount || 1);
+      if (!truckCount.includes(q)) return false;
+    }
+
+    // 9. Col Search: Status Kedatangan
+    if (colSearchStatus) {
+      if (colSearchStatus === 'IN_PROCESS') {
+        if (!OPERATIONAL_PROGRESS_STATUSES.has(effStatus) || effStatus === 'COMPLETED' || effStatus === 'REJECTED') {
+          return false;
+        }
+      } else if (effStatus !== colSearchStatus) {
+        return false;
       }
+    }
 
-      // 4. Col Search: Nomor PO & Kuota
-      if (colSearchPo) {
-        const q = colSearchPo.toLowerCase().trim();
-        if (!sch.poNumber.toLowerCase().includes(q)) return false;
+    // 10. Col Search: Keterangan
+    if (colSearchRemarks) {
+      const q = colSearchRemarks.toLowerCase().trim();
+      const remarks = (sch.remarks || '').toLowerCase();
+      if (!remarks.includes(q)) return false;
+    }
+
+    return true;
+  };
+
+  // Breakdown jumlah rit & tonase per supplier (mengikuti filter status & pencarian aktif selain filter supplier)
+  const supplierBreakdownSchedules = schedules.filter(matchesNonSupplierFilters);
+  const supplierRitBreakdown = (() => {
+    const map = new Map<
+      string,
+      {
+        supplierName: string;
+        scheduleCount: number;
+        ritCount: number;
+        totalKg: number;
+        completedCount: number;
+        onProgressCount: number;
       }
+    >();
 
-      // 5. Col Search: Tanggal Estimasi Tiba (ETA)
-      if (colSearchEta) {
-        const q = colSearchEta.toLowerCase().trim();
-        const rawEta = sch.etaDateTime || '';
-        const formattedEta = formatDateOnly(rawEta).toLowerCase();
-        if (!rawEta.toLowerCase().includes(q) && !formattedEta.includes(q)) return false;
+    supplierBreakdownSchedules.forEach((sch) => {
+      const name = (sch.supplierName || '').trim() || 'Tanpa Supplier';
+      const key = name.toLowerCase();
+      const rit = Math.max(1, Math.round(Number(sch.estimatedTruckCount || 1)));
+      const kg = Math.max(0, Number(sch.estimatedTonnage || 0));
+      const eff = getEffectiveScheduleStatus(sch);
+      const existing = map.get(key) || {
+        supplierName: name,
+        scheduleCount: 0,
+        ritCount: 0,
+        totalKg: 0,
+        completedCount: 0,
+        onProgressCount: 0,
+      };
+      existing.scheduleCount += 1;
+      existing.ritCount += rit;
+      existing.totalKg += kg;
+      if (eff === 'COMPLETED') {
+        existing.completedCount += 1;
+      } else if (eff !== 'CANCELLED' && eff !== 'REJECTED') {
+        existing.onProgressCount += 1;
       }
+      map.set(key, existing);
+    });
 
-      // 6. Col Search: Estimasi Berat Muatan (Kg)
-      if (colSearchTonnage) {
-        const q = colSearchTonnage.toLowerCase().trim().replace(/[,.]/g, '');
-        const rawTon = String(sch.estimatedTonnage);
-        const formattedTon = Number(sch.estimatedTonnage).toLocaleString('id-ID');
-        const tonVal = (Number(sch.estimatedTonnage) / 1000).toString();
-        if (!rawTon.includes(q) && !formattedTon.includes(colSearchTonnage.trim()) && !tonVal.includes(q)) return false;
-      }
+    return Array.from(map.values()).sort(
+      (a, b) => b.ritCount - a.ritCount || a.supplierName.localeCompare(b.supplierName, 'id')
+    );
+  })();
+  const totalBreakdownRits = supplierRitBreakdown.reduce((acc, s) => acc + s.ritCount, 0);
 
-      // 7. Col Search: Estimasi Ritase
-      if (colSearchTruck) {
-        const q = colSearchTruck.trim();
-        const truckCount = String(sch.estimatedTruckCount || 1);
-        if (!truckCount.includes(q)) return false;
-      }
-
+  // Filtered schedules for table view & mobile cards, sorted by Tgl ETA
+  const filteredSchedules = supplierBreakdownSchedules
+    .filter((sch) => {
       // 8. Col Filter: Nama Supplier (Dropdown Supplier Terdaftar)
       if (colSearchSupplier) {
         const selectedSup = colSearchSupplier.trim().toLowerCase();
         if ((sch.supplierName || '').trim().toLowerCase() !== selectedSup) return false;
       }
-
-      // 9. Col Search: Status Kedatangan
-      if (colSearchStatus) {
-        if (colSearchStatus === 'IN_PROCESS') {
-          if (!OPERATIONAL_PROGRESS_STATUSES.has(effStatus) || effStatus === 'COMPLETED' || effStatus === 'REJECTED') {
-            return false;
-          }
-        } else if (effStatus !== colSearchStatus) {
-          return false;
-        }
-      }
-
-      // 10. Col Search: Keterangan
-      if (colSearchRemarks) {
-        const q = colSearchRemarks.toLowerCase().trim();
-        const remarks = (sch.remarks || '').toLowerCase();
-        if (!remarks.includes(q)) return false;
-      }
-
       return true;
     })
     .sort((a, b) => {
@@ -1611,11 +1662,95 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
               </div>
             )}
           </div>
-          <span className="text-xs font-mono-num font-bold text-slate-700 bg-white px-2.5 py-1 rounded-md border border-slate-300">
-            {filteredSchedules.length} Data Jadwal
-          </span>
+          <button
+            type="button"
+            onClick={() => setIsSupplierBreakdownOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 text-xs font-mono-num font-bold px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
+              isSupplierBreakdownOpen
+                ? 'bg-amber-50 text-amber-950 border-amber-400'
+                : 'bg-white text-slate-700 border-slate-300 hover:border-amber-400'
+            }`}
+            title="Klik untuk menampilkan atau menyembunyikan rincian jumlah rit per supplier"
+          >
+            <span>{filteredSchedules.length} Data Jadwal</span>
+            {supplierRitBreakdown.length > 0 && (
+              <>
+                <span className="text-slate-400">·</span>
+                <span className="text-[11px] font-sans font-semibold text-amber-800">
+                  {supplierRitBreakdown.length} Supplier
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                    isSupplierBreakdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </>
+            )}
+          </button>
         </div>
       </div>
+
+      {/* Breakdown Ritase Per Supplier (Klik untuk filter cepat per supplier) */}
+      {isSupplierBreakdownOpen && supplierRitBreakdown.length > 0 && (
+        <div className="bg-white border border-slate-300 rounded-xl px-3.5 py-2.5 shadow-2xs flex flex-wrap items-center gap-2 text-xs">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 uppercase tracking-wide mr-1">
+            <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span>Breakdown Supplier:</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setColSearchSupplier('')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+              !colSearchSupplier
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-300'
+            }`}
+          >
+            <span>Semua</span>
+            <span
+              className={`font-mono-num font-bold px-1.5 py-0.5 rounded text-[10.5px] ${
+                !colSearchSupplier
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-white text-slate-800 border border-slate-200'
+              }`}
+            >
+              {totalBreakdownRits} Rit
+            </span>
+          </button>
+
+          {supplierRitBreakdown.map((item) => {
+            const isSelected =
+              colSearchSupplier.trim().toLowerCase() === item.supplierName.trim().toLowerCase();
+            return (
+              <button
+                key={item.supplierName}
+                type="button"
+                onClick={() =>
+                  setColSearchSupplier(isSelected ? '' : item.supplierName)
+                }
+                title={`${item.supplierName}: ${item.ritCount} Rit (${(item.totalKg / 1000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton) · On Progress: ${item.onProgressCount} · Selesai: ${item.completedCount}. Klik untuk filter tabel.`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-amber-500 text-slate-950 border-amber-600 font-bold shadow-2xs'
+                    : 'bg-slate-50 hover:bg-amber-50 text-slate-800 border-slate-300 hover:border-amber-400'
+                }`}
+              >
+                <span className="max-w-[200px] truncate">{item.supplierName}</span>
+                <span
+                  className={`font-mono-num font-bold px-1.5 py-0.5 rounded text-[10.5px] ${
+                    isSelected
+                      ? 'bg-slate-950 text-amber-400'
+                      : 'bg-white text-amber-900 border border-amber-200'
+                  }`}
+                >
+                  {item.ritCount} Rit
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Filter Tabs & Quick Action */}
       <div className="flex flex-col gap-2.5">
