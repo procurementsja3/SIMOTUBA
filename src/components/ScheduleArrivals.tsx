@@ -34,6 +34,7 @@ import {
   SchedulePdfExportScope,
   SchedulePdfItem,
 } from '../utils/scheduleArrivalsPdfUtils';
+import { extractRitNumberFromText } from '../utils/ritUtils';
 
 export const MAX_SCHEDULES_PER_PO = 100;
 
@@ -567,6 +568,46 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     return Number.isNaN(parsed) ? 0 : parsed;
   };
 
+  // Urutan kronologis konsisten (Tgl ETA naik → nomor RIT naik → createdAt naik → ID naik)
+  const compareSchedulesChronologically = (a: ArrivalSchedule, b: ArrivalSchedule): number => {
+    const etaA = parseEtaSortValue(a.etaDateTime);
+    const etaB = parseEtaSortValue(b.etaDateTime);
+    if (etaA !== etaB) return etaA - etaB;
+
+    const ritA = extractRitNumberFromText(a.remarks);
+    const ritB = extractRitNumberFromText(b.remarks);
+    if (ritA !== null && ritB !== null && ritA !== ritB) {
+      return ritA - ritB;
+    }
+
+    const createdA = new Date(a.createdAt || 0).getTime() || 0;
+    const createdB = new Date(b.createdAt || 0).getTime() || 0;
+    if (createdA !== createdB) return createdA - createdB;
+
+    return a.id.localeCompare(b.id);
+  };
+
+  // Peta nomor urut (#1/N s/d #N/N) per PO berdasarkan urutan kronologis Tgl ETA & RIT
+  const poSequenceMap = useMemo(() => {
+    const grouped = new Map<string, ArrivalSchedule[]>();
+    schedules.forEach((s) => {
+      const key = s.poId || s.poNumber || 'UNKNOWN';
+      const list = grouped.get(key) || [];
+      list.push(s);
+      grouped.set(key, list);
+    });
+
+    const seqMap = new Map<string, { index: number; total: number }>();
+    grouped.forEach((list) => {
+      const sorted = [...list].sort(compareSchedulesChronologically);
+      const total = sorted.length;
+      sorted.forEach((item, idx) => {
+        seqMap.set(item.id, { index: idx, total });
+      });
+    });
+    return seqMap;
+  }, [schedules]);
+
   // Filtered schedules for table view & mobile cards, sorted by Tgl ETA
   const filteredSchedules = schedules
     .filter((sch) => {
@@ -646,19 +687,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return true;
     })
     .sort((a, b) => {
-      const etaA = parseEtaSortValue(a.etaDateTime);
-      const etaB = parseEtaSortValue(b.etaDateTime);
-      if (etaA !== etaB) {
-        return etaSortDir === 'desc' ? etaB - etaA : etaA - etaB;
-      }
-      const createdA = new Date(a.createdAt || 0).getTime() || 0;
-      const createdB = new Date(b.createdAt || 0).getTime() || 0;
-      if (createdA !== createdB) {
-        return etaSortDir === 'desc' ? createdB - createdA : createdA - createdB;
-      }
-      return etaSortDir === 'desc'
-        ? b.id.localeCompare(a.id)
-        : a.id.localeCompare(b.id);
+      const cmp = compareSchedulesChronologically(a, b);
+      return etaSortDir === 'desc' ? -cmp : cmp;
     });
 
   // Helper filter non-status untuk Download PDF Jadwal (On Progress & Selesai)
@@ -1720,9 +1750,9 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
           </div>
         ) : (
           paginatedSchedules.map((sch) => {
-            const poAllSchedules = schedules.filter((s) => s.poId === sch.poId);
-            const poIndex = poAllSchedules.findIndex((s) => s.id === sch.id);
-            const poTotal = poAllSchedules.length;
+            const poSeq = poSequenceMap.get(sch.id);
+            const poIndex = poSeq ? poSeq.index : 0;
+            const poTotal = poSeq ? poSeq.total : 1;
             const badge = getScheduleStatusBadge(sch);
             const linkedTx = getLinkedTransaction(sch);
             const isTodayEta = isScheduleEtaToday(sch);
@@ -2080,10 +2110,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   const linkedTx = getLinkedTransaction(sch);
                   const isTodayEta = isScheduleEtaToday(sch);
 
-                  // Calculate this schedule's index within its PO
-                  const poAllSchedules = schedules.filter((s) => s.poId === sch.poId);
-                  const poIndex = poAllSchedules.findIndex((s) => s.id === sch.id);
-                  const poTotal = poAllSchedules.length;
+                  // Nomor urut kronologis (#1/N s/d #N/N) per PO sesuai Tgl ETA & RIT
+                  const poSeq = poSequenceMap.get(sch.id);
+                  const poIndex = poSeq ? poSeq.index : 0;
+                  const poTotal = poSeq ? poSeq.total : 1;
 
                   return (
                     <tr
