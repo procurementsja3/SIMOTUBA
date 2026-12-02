@@ -32,7 +32,8 @@ import { normalizeSupplierName } from '../utils/supplierUtils';
 // =========================================================================
 // 1. GOOGLE SHEETS OAUTH HELPER (Separate Applet Project)
 // =========================================================================
-const oauthApp = initializeApp(appletFirebaseConfig);
+const oauthApp =
+  getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(appletFirebaseConfig);
 export const auth = getAuth(oauthApp);
 
 export const GOOGLE_SHEETS_SCOPES = [
