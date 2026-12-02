@@ -45,6 +45,9 @@ import {
   StockSafetyConfig,
   UsageWindowMode,
   StockChartPeriodMode,
+  DailyBreakdownRange,
+  MonthlyBreakdownRange,
+  YearlyChartSelection,
   DEFAULT_STOCK_SAFETY_CONFIG,
   loadStockSafetyConfig,
   saveStockSafetyConfig,
@@ -112,6 +115,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     loadStockSafetyConfig()
   );
   const [stockChartPeriod, setStockChartPeriod] = useState<StockChartPeriodMode>('ALL');
+  const [stockChartDailyRange, setStockChartDailyRange] = useState<DailyBreakdownRange>('14D');
+  const [stockChartMonthlyRange, setStockChartMonthlyRange] = useState<MonthlyBreakdownRange>('3M');
+  const [stockChartYearlySelection, setStockChartYearlySelection] =
+    useState<YearlyChartSelection>('LATEST');
   const [isSafetyConfigOpen, setIsSafetyConfigOpen] = useState<boolean>(false);
   const [draftSafetyStock, setDraftSafetyStock] = useState<string>(() =>
     String(loadStockSafetyConfig().safetyStockTons)
@@ -319,7 +326,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         coalOutgoing,
         stockSafetyConfig.usageWindow,
         stockSafetyConfig.safetyStockTons,
-        stockChartPeriod
+        stockChartPeriod,
+        stockChartMonthlyRange,
+        stockChartYearlySelection,
+        stockChartDailyRange
       ),
     [
       allCompleted,
@@ -327,6 +337,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       stockSafetyConfig.usageWindow,
       stockSafetyConfig.safetyStockTons,
       stockChartPeriod,
+      stockChartMonthlyRange,
+      stockChartYearlySelection,
+      stockChartDailyRange,
     ]
   );
 
@@ -1863,6 +1876,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           usageWindow={stockSafetyConfig.usageWindow}
           periodMode={stockChartPeriod}
           onChangePeriodMode={setStockChartPeriod}
+          dailyRange={stockChartDailyRange}
+          onChangeDailyRange={setStockChartDailyRange}
+          monthlyRange={stockChartMonthlyRange}
+          onChangeMonthlyRange={setStockChartMonthlyRange}
+          yearlySelection={stockChartYearlySelection}
+          onChangeYearlySelection={setStockChartYearlySelection}
           onOpenOutgoing={() => onNavigate('coal-outgoing')}
         />
 

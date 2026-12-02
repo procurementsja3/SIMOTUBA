@@ -1,7 +1,10 @@
 import { CoalOutgoingRecord } from '../types/coal';
 
 export type UsageWindowMode = 'ALL' | '7D' | '30D';
-export type StockChartPeriodMode = 'ALL' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+export type StockChartPeriodMode = 'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+export type DailyBreakdownRange = '7D' | '14D' | '30D';
+export type MonthlyBreakdownRange = 'ALL' | '1M' | '3M' | '6M';
+export type YearlyChartSelection = 'LATEST' | 'ALL_YEARS' | number;
 export type StockEnduranceLevel = 'SAFE' | 'WARNING' | 'CRITICAL' | 'NO_USAGE';
 
 export interface StockSafetyConfig {
@@ -304,6 +307,7 @@ export interface StockVsUsagePoint {
   usageTons: number;
   stockBalanceTons: number;
   isBelowSafety: boolean;
+  hasHistoricalOpeningGap?: boolean;
 }
 
 export interface StockVsUsageSeriesResult {
@@ -311,6 +315,8 @@ export interface StockVsUsageSeriesResult {
   windowFallbackUsed: boolean;
   totalUsageInSeriesTons: number;
   totalIncomingInSeriesTons: number;
+  availableYears: number[];
+  resolvedYear: number | null;
 }
 
 const formatLocalYmd = (d: Date): string =>
@@ -391,7 +397,10 @@ export function buildStockVsUsageSeries(
   coalOutgoing: CoalOutgoingRecord[],
   windowMode: UsageWindowMode,
   safetyStockTons: number,
-  periodMode: StockChartPeriodMode = 'ALL'
+  periodMode: StockChartPeriodMode = 'ALL',
+  monthlyRange: MonthlyBreakdownRange = 'ALL',
+  yearlySelection: YearlyChartSelection = 'LATEST',
+  dailyRange: DailyBreakdownRange = '14D'
 ): StockVsUsageSeriesResult {
   const incomingByDateKg = new Map<string, number>();
   const usageByDateKg = new Map<string, number>();
@@ -426,6 +435,8 @@ export function buildStockVsUsageSeries(
       windowFallbackUsed: false,
       totalUsageInSeriesTons: 0,
       totalIncomingInSeriesTons: 0,
+      availableYears: [],
+      resolvedYear: null,
     };
   }
 
@@ -439,6 +450,14 @@ export function buildStockVsUsageSeries(
 
   const firstDate = parseLocalYmd(firstKey)!;
   const latestDate = parseLocalYmd(latestKey)!;
+
+  const availableYears = Array.from(
+    new Set<number>(
+      allDateKeys
+        .map((k) => Number(k.slice(0, 4)))
+        .filter((y) => Number.isFinite(y) && y > 1900)
+    )
+  ).sort((a, b) => b - a);
 
   // Build continuous daily timeline if span <= 62 days, otherwise use active event dates + latestKey
   const spanDays = Math.round((latestDate.getTime() - firstDate.getTime()) / (1000 * 60 * 60 * 24));
@@ -484,7 +503,9 @@ export function buildStockVsUsageSeries(
         })
       : dateKey;
 
-    const stockBalanceTons = Number((runningBalanceKg / 1000).toFixed(2));
+    const toNonNegativeStockTons = (kg: number): number =>
+      Math.max(0, Number((kg / 1000).toFixed(2)));
+    const stockBalanceTons = toNonNegativeStockTons(runningBalanceKg);
     return {
       dateKey,
       date: d,
@@ -500,11 +521,257 @@ export function buildStockVsUsageSeries(
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+        hasHistoricalOpeningGap: runningBalanceKg < 0,
       } as StockVsUsagePoint,
     };
   });
 
-  // Grouped period aggregation: Mingguan / Bulanan / Tahunan
+  // Breakdown khusus periode Harian: 7 Hari, 14 Hari, atau 30 Hari terakhir per tanggal kalender
+  if (periodMode === 'DAILY') {
+    const daysCount = dailyRange === '7D' ? 7 : dailyRange === '30D' ? 30 : 14;
+    const startDateDaily = new Date(latestDate);
+    startDateDaily.setDate(startDateDaily.getDate() - (daysCount - 1));
+    const startKeyDaily = formatLocalYmd(startDateDaily);
+
+    let runningKg = 0;
+    allDateKeys.forEach((dateKey) => {
+      if (dateKey < startKeyDaily) {
+        runningKg += (incomingByDateKg.get(dateKey) || 0) - (usageByDateKg.get(dateKey) || 0);
+      }
+    });
+
+    const dailyPoints: StockVsUsagePoint[] = [];
+    const cursor = new Date(startDateDaily);
+    while (cursor <= latestDate) {
+      const key = formatLocalYmd(cursor);
+      const inKg = incomingByDateKg.get(key) || 0;
+      const outKg = usageByDateKg.get(key) || 0;
+      runningKg += inKg - outKg;
+      const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
+      dailyPoints.push({
+        dateKey: key,
+        shortLabel: cursor.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
+        fullLabel: cursor.toLocaleDateString('id-ID', {
+          weekday: 'short',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+        incomingTons: Number((inKg / 1000).toFixed(2)),
+        usageTons: Number((outKg / 1000).toFixed(2)),
+        stockBalanceTons,
+        isBelowSafety:
+          stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+        hasHistoricalOpeningGap: runningKg < 0,
+      });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    return {
+      points: dailyPoints,
+      windowFallbackUsed: false,
+      totalUsageInSeriesTons: Number(
+        dailyPoints.reduce((acc, p) => acc + p.usageTons, 0).toFixed(2)
+      ),
+      totalIncomingInSeriesTons: Number(
+        dailyPoints.reduce((acc, p) => acc + p.incomingTons, 0).toFixed(2)
+      ),
+      availableYears,
+      resolvedYear: null,
+    };
+  }
+
+  // Breakdown khusus periode Bulanan: 1 Bulan (harian), 3 Bulan, 6 Bulan, atau Semua Bulan
+  if (periodMode === 'MONTHLY' && monthlyRange !== 'ALL') {
+    if (monthlyRange === '1M') {
+      const startDate1M = new Date(
+        latestDate.getFullYear(),
+        latestDate.getMonth() - 1,
+        latestDate.getDate()
+      );
+      const startKey1M = formatLocalYmd(startDate1M);
+
+      let runningKg = 0;
+      allDateKeys.forEach((dateKey) => {
+        if (dateKey < startKey1M) {
+          runningKg += (incomingByDateKg.get(dateKey) || 0) - (usageByDateKg.get(dateKey) || 0);
+        }
+      });
+
+      const points1M: StockVsUsagePoint[] = [];
+      const cursor = new Date(startDate1M);
+      while (cursor <= latestDate) {
+        const key = formatLocalYmd(cursor);
+        const inKg = incomingByDateKg.get(key) || 0;
+        const outKg = usageByDateKg.get(key) || 0;
+        runningKg += inKg - outKg;
+        const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
+        points1M.push({
+          dateKey: key,
+          shortLabel: cursor.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }),
+          fullLabel: cursor.toLocaleDateString('id-ID', {
+            weekday: 'short',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          }),
+          incomingTons: Number((inKg / 1000).toFixed(2)),
+          usageTons: Number((outKg / 1000).toFixed(2)),
+          stockBalanceTons,
+          isBelowSafety:
+            stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+          hasHistoricalOpeningGap: runningKg < 0,
+        });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+
+      return {
+        points: points1M,
+        windowFallbackUsed: false,
+        totalUsageInSeriesTons: Number(
+          points1M.reduce((acc, p) => acc + p.usageTons, 0).toFixed(2)
+        ),
+        totalIncomingInSeriesTons: Number(
+          points1M.reduce((acc, p) => acc + p.incomingTons, 0).toFixed(2)
+        ),
+        availableYears,
+        resolvedYear: null,
+      };
+    }
+
+    // 3 Bulan atau 6 Bulan terakhir (berurutan per bulan kalender dengan carry-over saldo akurat)
+    const monthCount = monthlyRange === '3M' ? 3 : 6;
+    const startMonthDate = new Date(
+      latestDate.getFullYear(),
+      latestDate.getMonth() - (monthCount - 1),
+      1
+    );
+    const startMonthKey = `${startMonthDate.getFullYear()}-${String(startMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
+    const monthInKg = new Map<string, number>();
+    const monthOutKg = new Map<string, number>();
+    let runningKg = 0;
+
+    allDateKeys.forEach((dateKey) => {
+      const mKey = dateKey.slice(0, 7);
+      const inKg = incomingByDateKg.get(dateKey) || 0;
+      const outKg = usageByDateKg.get(dateKey) || 0;
+      if (mKey < startMonthKey) {
+        runningKg += inKg - outKg;
+      } else {
+        monthInKg.set(mKey, (monthInKg.get(mKey) || 0) + inKg);
+        monthOutKg.set(mKey, (monthOutKg.get(mKey) || 0) + outKg);
+      }
+    });
+
+    const monthlyPoints: StockVsUsagePoint[] = [];
+    for (let i = 0; i < monthCount; i++) {
+      const mDate = new Date(startMonthDate.getFullYear(), startMonthDate.getMonth() + i, 1);
+      const mKey = `${mDate.getFullYear()}-${String(mDate.getMonth() + 1).padStart(2, '0')}`;
+      const inKg = monthInKg.get(mKey) || 0;
+      const outKg = monthOutKg.get(mKey) || 0;
+      runningKg += inKg - outKg;
+      const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
+      monthlyPoints.push({
+        dateKey: mKey,
+        shortLabel: mDate.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' }),
+        fullLabel: mDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+        incomingTons: Number((inKg / 1000).toFixed(2)),
+        usageTons: Number((outKg / 1000).toFixed(2)),
+        stockBalanceTons,
+        isBelowSafety:
+          stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+        hasHistoricalOpeningGap: runningKg < 0,
+      });
+    }
+
+    return {
+      points: monthlyPoints,
+      windowFallbackUsed: false,
+      totalUsageInSeriesTons: Number(
+        monthlyPoints.reduce((acc, p) => acc + p.usageTons, 0).toFixed(2)
+      ),
+      totalIncomingInSeriesTons: Number(
+        monthlyPoints.reduce((acc, p) => acc + p.incomingTons, 0).toFixed(2)
+      ),
+      availableYears,
+      resolvedYear: null,
+    };
+  }
+
+  // Breakdown Tahunan per Tahun Pilihan (Jan s/d Des untuk tahun dipilih, agar grafik tren tetap terbaca utuh)
+  if (periodMode === 'YEARLY' && yearlySelection !== 'ALL_YEARS' && availableYears.length > 0) {
+    const targetYear =
+      typeof yearlySelection === 'number' && availableYears.includes(yearlySelection)
+        ? yearlySelection
+        : availableYears[0];
+    const yearPrefix = `${targetYear}-`;
+
+    const monthInKg = new Map<string, number>();
+    const monthOutKg = new Map<string, number>();
+    let runningKg = 0;
+    let maxDataMonthIdx = 0;
+
+    allDateKeys.forEach((dateKey) => {
+      const y = Number(dateKey.slice(0, 4));
+      const inKg = incomingByDateKg.get(dateKey) || 0;
+      const outKg = usageByDateKg.get(dateKey) || 0;
+      if (y < targetYear) {
+        runningKg += inKg - outKg;
+      } else if (dateKey.startsWith(yearPrefix)) {
+        const mKey = dateKey.slice(0, 7);
+        monthInKg.set(mKey, (monthInKg.get(mKey) || 0) + inKg);
+        monthOutKg.set(mKey, (monthOutKg.get(mKey) || 0) + outKg);
+        const mIdx = Number(dateKey.slice(5, 7)) - 1;
+        if (Number.isFinite(mIdx) && mIdx > maxDataMonthIdx) {
+          maxDataMonthIdx = mIdx;
+        }
+      }
+    });
+
+    const endMonthIdx =
+      targetYear < today.getFullYear()
+        ? 11
+        : targetYear === today.getFullYear()
+          ? Math.max(today.getMonth(), maxDataMonthIdx)
+          : maxDataMonthIdx;
+
+    const yearlyMonthlyPoints: StockVsUsagePoint[] = [];
+    for (let m = 0; m <= endMonthIdx; m++) {
+      const mDate = new Date(targetYear, m, 1);
+      const mKey = `${targetYear}-${String(m + 1).padStart(2, '0')}`;
+      const inKg = monthInKg.get(mKey) || 0;
+      const outKg = monthOutKg.get(mKey) || 0;
+      runningKg += inKg - outKg;
+      const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
+      yearlyMonthlyPoints.push({
+        dateKey: mKey,
+        shortLabel: mDate.toLocaleDateString('id-ID', { month: 'short' }),
+        fullLabel: mDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+        incomingTons: Number((inKg / 1000).toFixed(2)),
+        usageTons: Number((outKg / 1000).toFixed(2)),
+        stockBalanceTons,
+        isBelowSafety:
+          stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+        hasHistoricalOpeningGap: runningKg < 0,
+      });
+    }
+
+    return {
+      points: yearlyMonthlyPoints,
+      windowFallbackUsed: false,
+      totalUsageInSeriesTons: Number(
+        yearlyMonthlyPoints.reduce((acc, p) => acc + p.usageTons, 0).toFixed(2)
+      ),
+      totalIncomingInSeriesTons: Number(
+        yearlyMonthlyPoints.reduce((acc, p) => acc + p.incomingTons, 0).toFixed(2)
+      ),
+      availableYears,
+      resolvedYear: targetYear,
+    };
+  }
+
+  // Grouped period aggregation: Mingguan / Bulanan / Tahunan (Antar Tahun)
   if (periodMode === 'WEEKLY' || periodMode === 'MONTHLY' || periodMode === 'YEARLY') {
     interface PeriodBucket {
       key: string;
@@ -571,7 +838,7 @@ export function buildStockVsUsageSeries(
     });
 
     const groupedPoints: StockVsUsagePoint[] = Array.from(buckets.values()).map((b) => {
-      const stockBalanceTons = Number((b.closingBalanceKg / 1000).toFixed(2));
+      const stockBalanceTons = Math.max(0, Number((b.closingBalanceKg / 1000).toFixed(2)));
       return {
         dateKey: b.key,
         shortLabel: b.shortLabel,
@@ -581,6 +848,7 @@ export function buildStockVsUsageSeries(
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
+        hasHistoricalOpeningGap: b.closingBalanceKg < 0,
       };
     });
 
@@ -596,6 +864,8 @@ export function buildStockVsUsageSeries(
       windowFallbackUsed: false,
       totalUsageInSeriesTons,
       totalIncomingInSeriesTons,
+      availableYears,
+      resolvedYear: null,
     };
   }
 
@@ -647,5 +917,7 @@ export function buildStockVsUsageSeries(
     windowFallbackUsed,
     totalUsageInSeriesTons,
     totalIncomingInSeriesTons,
+    availableYears,
+    resolvedYear: null,
   };
 }

@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, TrendingUp } from 'lucide-react';
 import {
+  DailyBreakdownRange,
+  MonthlyBreakdownRange,
   StockChartPeriodMode,
   StockVsUsageSeriesResult,
   UsageWindowMode,
+  YearlyChartSelection,
 } from '../utils/stockEnduranceUtils';
 
 interface StockVsUsageLineChartProps {
@@ -12,6 +15,12 @@ interface StockVsUsageLineChartProps {
   usageWindow: UsageWindowMode;
   periodMode: StockChartPeriodMode;
   onChangePeriodMode: (mode: StockChartPeriodMode) => void;
+  dailyRange: DailyBreakdownRange;
+  onChangeDailyRange: (range: DailyBreakdownRange) => void;
+  monthlyRange: MonthlyBreakdownRange;
+  onChangeMonthlyRange: (range: MonthlyBreakdownRange) => void;
+  yearlySelection: YearlyChartSelection;
+  onChangeYearlySelection: (selection: YearlyChartSelection) => void;
   onOpenOutgoing?: () => void;
 }
 
@@ -47,6 +56,12 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
   usageWindow,
   periodMode,
   onChangePeriodMode,
+  dailyRange,
+  onChangeDailyRange,
+  monthlyRange,
+  onChangeMonthlyRange,
+  yearlySelection,
+  onChangeYearlySelection,
   onOpenOutgoing,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -55,7 +70,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
 
   useEffect(() => {
     setHoveredIdx(null);
-  }, [periodMode, usageWindow]);
+  }, [periodMode, usageWindow, dailyRange, monthlyRange, yearlySelection]);
 
   useEffect(() => {
     const el = chartWrapperRef.current;
@@ -90,7 +105,14 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
   const chartWidth = Math.max(MIN_CHART_WIDTH, measuredWidth);
   const plotWidth = chartWidth - PAD_LEFT - PAD_RIGHT;
 
-  const { points, windowFallbackUsed, totalUsageInSeriesTons, totalIncomingInSeriesTons } = series;
+  const {
+    points,
+    windowFallbackUsed,
+    totalUsageInSeriesTons,
+    totalIncomingInSeriesTons,
+    availableYears,
+    resolvedYear,
+  } = series;
 
   const geometry = useMemo(() => {
     if (points.length === 0) return null;
@@ -200,32 +222,66 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
           : '30 Hari Terakhir'
       : null;
 
+  const isMonthlyDaily1M = periodMode === 'MONTHLY' && monthlyRange === '1M';
+  const isYearlySingleYear = periodMode === 'YEARLY' && yearlySelection !== 'ALL_YEARS' && resolvedYear !== null;
+
   const usageLegendLabel =
     periodMode === 'WEEKLY'
       ? 'Pemakaian (Ton/Mgg)'
       : periodMode === 'MONTHLY'
-        ? 'Pemakaian (Ton/Bln)'
+        ? isMonthlyDaily1M
+          ? 'Pemakaian (Ton/Hr)'
+          : 'Pemakaian (Ton/Bln)'
         : periodMode === 'YEARLY'
-          ? 'Pemakaian (Ton/Thn)'
+          ? isYearlySingleYear
+            ? `Pemakaian ${resolvedYear} (Ton/Bln)`
+            : 'Pemakaian (Ton/Thn)'
           : 'Pemakaian (Ton/Hr)';
 
   const incomingTooltipLabel =
     periodMode === 'WEEKLY'
       ? 'Penerimaan Minggu Ini'
       : periodMode === 'MONTHLY'
-        ? 'Penerimaan Bulan Ini'
+        ? isMonthlyDaily1M
+          ? 'Penerimaan Hari Ini'
+          : 'Penerimaan Bulan Ini'
         : periodMode === 'YEARLY'
-          ? 'Penerimaan Tahun Ini'
+          ? isYearlySingleYear
+            ? 'Penerimaan Bulan Ini'
+            : 'Penerimaan Tahun Ini'
           : 'Penerimaan Hari Ini';
 
   const footerHintText =
-    periodMode === 'WEEKLY'
-      ? 'Arahkan kursor ke titik grafik untuk detail mingguan'
-      : periodMode === 'MONTHLY'
-        ? 'Arahkan kursor ke titik grafik untuk detail bulanan'
-        : periodMode === 'YEARLY'
-          ? 'Arahkan kursor ke titik grafik untuk detail tahunan'
-          : 'Arahkan kursor ke titik grafik untuk detail harian';
+    periodMode === 'DAILY'
+      ? `Grafik tren harian ${dailyRange === '7D' ? '7' : dailyRange === '30D' ? '30' : '14'} hari terakhir · Arahkan kursor untuk detail`
+      : periodMode === 'WEEKLY'
+        ? 'Arahkan kursor ke titik grafik untuk detail mingguan'
+        : periodMode === 'MONTHLY'
+          ? isMonthlyDaily1M
+            ? 'Arahkan kursor ke titik grafik untuk detail harian (1 Bulan terakhir)'
+            : monthlyRange === '3M'
+              ? 'Arahkan kursor ke titik grafik untuk detail breakdown 3 bulan terakhir'
+              : monthlyRange === '6M'
+                ? 'Arahkan kursor ke titik grafik untuk detail breakdown 6 bulan terakhir'
+                : 'Arahkan kursor ke titik grafik untuk detail bulanan'
+          : periodMode === 'YEARLY'
+            ? isYearlySingleYear
+              ? `Grafik tren bulanan Jan–Des Tahun ${resolvedYear} · Arahkan kursor untuk detail`
+              : 'Perbandingan total tahunan · Arahkan kursor ke titik grafik untuk detail'
+            : 'Arahkan kursor ke titik grafik untuk detail harian';
+
+  const DAILY_RANGE_OPTIONS: Array<{ value: DailyBreakdownRange; label: string }> = [
+    { value: '7D', label: '7 Hari' },
+    { value: '14D', label: '14 Hari' },
+    { value: '30D', label: '30 Hari' },
+  ];
+
+  const MONTHLY_RANGE_OPTIONS: Array<{ value: MonthlyBreakdownRange; label: string }> = [
+    { value: '1M', label: '1 Bulan' },
+    { value: '3M', label: '3 Bulan' },
+    { value: '6M', label: '6 Bulan' },
+    { value: 'ALL', label: 'Semua' },
+  ];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
@@ -244,12 +300,107 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
               className="appearance-none text-[11px] font-semibold pl-2.5 pr-7 py-1 rounded-md bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-300 focus:outline-none focus:ring-1 focus:ring-lime-600 focus:border-lime-600 transition-colors cursor-pointer"
             >
               <option value="ALL">Seluruh Periode</option>
+              <option value="DAILY">Harian</option>
               <option value="WEEKLY">Mingguan</option>
               <option value="MONTHLY">Bulanan</option>
               <option value="YEARLY">Tahunan</option>
             </select>
             <ChevronDown className="w-3 h-3 text-slate-600 pointer-events-none absolute right-2" />
           </div>
+          {periodMode === 'DAILY' && (
+            <div
+              role="group"
+              aria-label="Filter Rentang Periode Harian"
+              className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-300"
+            >
+              {DAILY_RANGE_OPTIONS.map((opt) => {
+                const isActive = dailyRange === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onChangeDailyRange(opt.value)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-lime-600 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-white! font-bold' : ''}>
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {periodMode === 'MONTHLY' && (
+            <div
+              role="group"
+              aria-label="Filter Breakdown Periode Bulanan"
+              className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-300"
+            >
+              {MONTHLY_RANGE_OPTIONS.map((opt) => {
+                const isActive = monthlyRange === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => onChangeMonthlyRange(opt.value)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-lime-600 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-white! font-bold' : ''}>
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {periodMode === 'YEARLY' && availableYears.length > 0 && (
+            <div
+              role="group"
+              aria-label="Filter Tahun Grafik Tren Tahunan"
+              className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-md border border-slate-300"
+            >
+              {availableYears.map((yr) => {
+                const isActive = yearlySelection !== 'ALL_YEARS' && resolvedYear === yr;
+                return (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => onChangeYearlySelection(yr)}
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold font-mono-num transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-lime-600 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-white! font-bold' : ''}>
+                      {yr}
+                    </span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => onChangeYearlySelection('ALL_YEARS')}
+                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+                  yearlySelection === 'ALL_YEARS'
+                    ? 'bg-lime-600 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                }`}
+              >
+                <span className={yearlySelection === 'ALL_YEARS' ? 'text-white! font-bold' : ''}>
+                  Antar Tahun
+                </span>
+              </button>
+            </div>
+          )}
           {windowSubBadgeText && (
             <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
               {windowSubBadgeText}
@@ -558,6 +709,11 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                         </span>
                       </div>
                     )}
+                    {activeCoord.point.hasHistoricalOpeningGap && (
+                      <div className="pt-1 border-t border-slate-100 font-sans text-[10px] leading-snug text-slate-500">
+                        Pengeluaran tercatat sebelum data penerimaan masuk di sistem (saldo dibulatkan minimal 0,00 Ton).
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -566,7 +722,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
               <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
                 <div className="flex flex-wrap items-center gap-3 font-mono-num">
                   <span>
-                    Total Masuk Periode:{' '}
+                    {isYearlySingleYear ? `Total Masuk Tahun ${resolvedYear}:` : 'Total Masuk Periode:'}{' '}
                     <strong className="text-slate-900">
                       {totalIncomingInSeriesTons.toLocaleString('id-ID', {
                         minimumFractionDigits: 2,
@@ -576,7 +732,7 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                     </strong>
                   </span>
                   <span>
-                    Total Pemakaian:{' '}
+                    {isYearlySingleYear ? `Total Pemakaian Tahun ${resolvedYear}:` : 'Total Pemakaian:'}{' '}
                     <strong className="text-blue-700">
                       {totalUsageInSeriesTons.toLocaleString('id-ID', {
                         minimumFractionDigits: 2,
