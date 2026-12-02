@@ -2775,6 +2775,69 @@ export default function App() {
     });
   };
 
+  const handleAddCoalOutgoingBatch = (
+    items: Omit<CoalOutgoingRecord, 'id' | 'createdAt' | 'updatedAt'>[]
+  ) => {
+    if (!items.length) return;
+    if (items.length === 1) {
+      handleAddCoalOutgoing(items[0]);
+      return;
+    }
+
+    const baseTs = Date.now();
+    const nowIso = new Date().toISOString();
+    const newRecords: CoalOutgoingRecord[] = items.map((data, idx) => ({
+      ...data,
+      id: `OUT-${baseTs + idx}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }));
+
+    const newIds = newRecords.map((r) => r.id);
+    const totalBatchKg = newRecords.reduce((acc, r) => acc + (Number(r.quantityKg) || 0), 0);
+    const totalBatchTons = totalBatchKg / 1000;
+    const sortedDates = [...newRecords.map((r) => r.date)].sort();
+    const firstDate = sortedDates[0] || '';
+    const lastDate = sortedDates[sortedDates.length - 1] || '';
+    const unitLabel = newRecords[0]?.destinationUnit || 'Operasional';
+
+    const next = [...newRecords.slice().reverse(), ...coalOutgoing];
+    storageService.markLocalUpserts('outgoing', newIds);
+    setCoalOutgoing(next);
+    storageService.saveCoalOutgoing(next);
+
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.saveCoalOutgoing(newRecords),
+      `Pengeluaran Periode ${unitLabel} (${newRecords.length} hari)`,
+      () => storageService.markCloudUpsertsAcked('outgoing', newIds)
+    );
+
+    const nextLogs = appendLocalAuditLog(
+      buildAuditEntry(
+        'ADD_COAL_OUTGOING_BATCH',
+        'SYSTEM',
+        newRecords[0].id,
+        `Input Pengeluaran Periode (${firstDate} s/d ${lastDate}): ${newRecords.length} catatan harian, total ${totalBatchKg.toLocaleString('id-ID')} Kg (${totalBatchTons.toFixed(2)} Ton) ke ${unitLabel}`
+      )
+    );
+
+    showToast(
+      `Pengeluaran periode ${newRecords.length} hari (${totalBatchKg.toLocaleString('id-ID')} Kg) berhasil dicatat.`
+    );
+
+    promptSheetMutation({
+      title: 'Simpan Pengeluaran Periode & Rekap Boiler ke Google Sheets?',
+      description: `Simpan ${newRecords.length} catatan harian (${firstDate} s/d ${lastDate}) dengan total ${totalBatchKg.toLocaleString('id-ID')} Kg (${totalBatchTons.toFixed(2)} Ton) untuk ${unitLabel} dan perbarui rekap Google Spreadsheet.`,
+      affectedTabs: [SHEET_TABS.OUTGOING, SHEET_TABS.OUTGOING_RECAP, SHEET_TABS.AUDIT],
+      nextPos: purchaseOrders,
+      nextSchs: schedules,
+      nextTxs: transactions,
+      nextLogs,
+      nextOutgoing: next,
+      confirmLabel: 'Simpan ke Google Sheet',
+    });
+  };
+
   const handleUpdateCoalOutgoing = (updated: CoalOutgoingRecord) => {
     const stampedUpdated: CoalOutgoingRecord = {
       ...updated,
@@ -3087,6 +3150,7 @@ export default function App() {
               transactions={transactions}
               purchaseOrders={purchaseOrders}
               onAddRecord={handleAddCoalOutgoing}
+              onAddRecordsBatch={handleAddCoalOutgoingBatch}
               onUpdateRecord={handleUpdateCoalOutgoing}
               onDeleteRecord={handleDeleteCoalOutgoing}
             />

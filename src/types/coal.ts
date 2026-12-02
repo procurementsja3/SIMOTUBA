@@ -236,7 +236,11 @@ export interface GoogleSheetConfig {
 
 export interface CoalOutgoingRecord {
   id: string;
-  date: string;             // YYYY-MM-DD
+  date: string;             // YYYY-MM-DD (tanggal harian atau tanggal akhir periode)
+  periodStartDate?: string; // YYYY-MM-DD (opsional jika dicatat sebagai 1 baris rekap periode)
+  periodEndDate?: string;   // YYYY-MM-DD (opsional jika dicatat sebagai 1 baris rekap periode)
+  isStockReconciliation?: boolean; // true jika berasal dari penyesuaian saldo akhir stok
+  targetStockBalanceKg?: number;   // target saldo akhir stok aktual (Kg)
   time?: string;            // HH:mm
   shift: 'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3' | 'ALL SHIFT';
   destinationUnit: string;  // e.g. Boiler 1, Boiler 2, Produksi

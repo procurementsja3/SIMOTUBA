@@ -21,6 +21,10 @@ import {
   AlertTriangle,
   BarChart3,
   History,
+  CalendarRange,
+  SlidersHorizontal,
+  CheckCircle2,
+  Layers,
 } from 'lucide-react';
 import {
   CoalOutgoingRecord,
@@ -34,9 +38,13 @@ interface CoalOutgoingOperationalProps {
   transactions: CoalTransaction[];
   purchaseOrders: PurchaseOrder[];
   onAddRecord: (record: Omit<CoalOutgoingRecord, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  onAddRecordsBatch?: (records: Omit<CoalOutgoingRecord, 'id' | 'createdAt' | 'updatedAt'>[]) => void;
   onUpdateRecord: (record: CoalOutgoingRecord) => void;
   onDeleteRecord: (id: string) => void;
 }
+
+const PRESET_TARGET_STOCK_BALANCE_KG = 40214;
+const MAX_PERIOD_SPLIT_DAYS = 366;
 
 const getTodayLocalDateStr = (): string => {
   const now = new Date();
@@ -60,6 +68,59 @@ const formatDisplayDate = (dateStr?: string): string => {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
   return dateStr;
+};
+
+const parseLocalYmdDate = (ymd?: string): Date | null => {
+  if (!ymd) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!match) return null;
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const formatLocalYmd = (d: Date): string => {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const countDaysInclusive = (startYmd?: string, endYmd?: string): number => {
+  const start = parseLocalYmdDate(startYmd);
+  const end = parseLocalYmdDate(endYmd);
+  if (!start || !end) return 0;
+  const diffMs = end.getTime() - start.getTime();
+  if (diffMs < 0) return 0;
+  return Math.round(diffMs / 86400000) + 1;
+};
+
+const enumerateDatesInRange = (startYmd: string, endYmd: string): string[] => {
+  const start = parseLocalYmdDate(startYmd);
+  const end = parseLocalYmdDate(endYmd);
+  if (!start || !end || end < start) return [];
+  const totalDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+  if (totalDays <= 0 || totalDays > MAX_PERIOD_SPLIT_DAYS) return [];
+  const dates: string[] = [];
+  const cursor = new Date(start);
+  for (let i = 0; i < totalDays; i++) {
+    dates.push(formatLocalYmd(cursor));
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return dates;
+};
+
+const distributeQuantityAcrossDays = (totalKg: number, dayCount: number): number[] => {
+  const roundedTotal = Math.max(0, Math.round(totalKg));
+  if (dayCount <= 0) return [];
+  const base = Math.floor(roundedTotal / dayCount);
+  const remainder = roundedTotal - base * dayCount;
+  const split: number[] = [];
+  for (let i = 0; i < dayCount; i++) {
+    // Sebar sisa pembulatan (+1 Kg) pada hari-hari terakhir agar total persis 100% sama
+    const extra = i >= dayCount - remainder ? 1 : 0;
+    split.push(base + extra);
+  }
+  return split;
 };
 
 const DEFAULT_UNITS = [
@@ -135,12 +196,18 @@ const DEFAULT_EQUIPMENTS = [
 ];
 
 interface OutgoingFormState {
+  dateMode: 'DAILY' | 'PERIOD';
+  periodSaveMode: 'SPLIT_DAILY' | 'SINGLE_SUMMARY';
   date: string;
+  periodStartDate: string;
+  periodEndDate: string;
   time: string;
   shift: 'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3' | 'ALL SHIFT';
   destinationUnit: string;
   sourceStockpile: string;
   quantityKg: string;
+  matchStockBalance: boolean;
+  targetEndingStockKg: string;
   equipmentUsed: string;
   operatorName: string;
   supervisorName: string;
@@ -152,13 +219,16 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   transactions,
   purchaseOrders,
   onAddRecord,
+  onAddRecordsBatch,
   onUpdateRecord,
   onDeleteRecord,
 }) => {
   const todayStr = getTodayLocalDateStr();
 
   // Scope & top-level filters
-  const [dateScope, setDateScope] = useState<'ALL' | 'TODAY'>('ALL');
+  const [dateScope, setDateScope] = useState<'ALL' | 'TODAY' | 'PERIOD'>('ALL');
+  const [filterPeriodStart, setFilterPeriodStart] = useState<string>('');
+  const [filterPeriodEnd, setFilterPeriodEnd] = useState<string>(todayStr);
   const [shiftFilter, setShiftFilter] = useState<'ALL' | 'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3' | 'ALL SHIFT'>('ALL');
   const [lastSingleShift, setLastSingleShift] = useState<'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3'>('SHIFT 1');
   const [unitFilter, setUnitFilter] = useState<string>('');
@@ -185,17 +255,43 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const [deletingRecord, setDeletingRecord] = useState<CoalOutgoingRecord | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [formState, setFormState] = useState<OutgoingFormState>({
+    dateMode: 'DAILY',
+    periodSaveMode: 'SPLIT_DAILY',
     date: todayStr,
+    periodStartDate: todayStr,
+    periodEndDate: todayStr,
     time: getNowLocalTimeStr(),
     shift: 'SHIFT 1',
     destinationUnit: 'Boiler FBC 1',
     sourceStockpile: 'Coal Storage',
     quantityKg: '',
+    matchStockBalance: false,
+    targetEndingStockKg: String(PRESET_TARGET_STOCK_BALANCE_KG),
     equipmentUsed: 'Wheel Loader',
     operatorName: '',
     supervisorName: '',
     notes: '',
   });
+
+  // Tanggal penerimaan paling awal (untuk saran rentang periode otomatis)
+  const earliestIncomingDateStr = useMemo(() => {
+    const validDates: string[] = [];
+    transactions
+      .filter((t) => t.status === 'COMPLETED')
+      .forEach((t) => {
+        const raw = t.weighOutTime || t.gateOutTime || t.gateInTime || t.suratJalanDate;
+        if (!raw) return;
+        const parsed = new Date(raw);
+        if (!Number.isNaN(parsed.getTime())) {
+          validDates.push(formatLocalYmd(parsed));
+        } else if (/^\d{4}-\d{2}-\d{2}/.test(raw)) {
+          validDates.push(raw.slice(0, 10));
+        }
+      });
+    if (validDates.length === 0) return '';
+    validDates.sort();
+    return validDates[0];
+  }, [transactions]);
 
   // Dynamic stockpile suggestions from POs, transactions, and existing outgoing records
   const stockpileSuggestions = useMemo(() => {
@@ -456,6 +552,8 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
 
   const handleResetAllFilters = () => {
     setDateScope('ALL');
+    setFilterPeriodStart('');
+    setFilterPeriodEnd(todayStr);
     setShiftFilter('ALL');
     setUnitFilter('');
     setColDate('');
@@ -472,13 +570,22 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const filteredRecords = useMemo(() => {
     return records
       .filter((r) => {
-        if (dateScope === 'TODAY' && r.date !== todayStr) return false;
+        if (dateScope === 'TODAY') {
+          const recStart = r.periodStartDate || r.date;
+          const recEnd = r.periodEndDate || r.date;
+          if (!(recStart <= todayStr && recEnd >= todayStr)) return false;
+        } else if (dateScope === 'PERIOD') {
+          const recStart = r.periodStartDate || r.date;
+          const recEnd = r.periodEndDate || r.date;
+          if (filterPeriodStart && recEnd < filterPeriodStart) return false;
+          if (filterPeriodEnd && recStart > filterPeriodEnd) return false;
+        }
         if (shiftFilter !== 'ALL' && r.shift !== shiftFilter) return false;
         if (unitFilter && normalizeBoilerUnitName(r.destinationUnit) !== unitFilter) return false;
 
         if (colDate.trim()) {
           const q = colDate.toLowerCase().trim();
-          const disp = `${formatDisplayDate(r.date)} ${r.date} ${r.time || ''}`.toLowerCase();
+          const disp = `${formatDisplayDate(r.date)} ${r.date} ${formatDisplayDate(r.periodStartDate)} ${formatDisplayDate(r.periodEndDate)} ${r.time || ''}`.toLowerCase();
           if (!disp.includes(q)) return false;
         }
         if (colUnit.trim()) {
@@ -524,6 +631,8 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   }, [
     records,
     dateScope,
+    filterPeriodStart,
+    filterPeriodEnd,
     todayStr,
     shiftFilter,
     unitFilter,
@@ -546,6 +655,8 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
     setCurrentPage(1);
   }, [
     dateScope,
+    filterPeriodStart,
+    filterPeriodEnd,
     shiftFilter,
     unitFilter,
     colDate,
@@ -564,17 +675,105 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const endIndex = Math.min(startIndex + PAGE_SIZE, filteredRecords.length);
   const paginatedRecords = filteredRecords.slice(startIndex, endIndex);
 
-  const openAddModal = () => {
+  const defaultPeriodStartDate = useMemo(() => {
+    if (earliestIncomingDateStr && earliestIncomingDateStr <= todayStr) {
+      return earliestIncomingDateStr;
+    }
+    return todayStr;
+  }, [earliestIncomingDateStr, todayStr]);
+
+  // Saldo stok dasar sebelum catatan yang sedang diinput/diedit
+  const baseStockBalanceKg = useMemo(() => {
+    if (editingRecord) {
+      return kpiStats.estimatedStockBalanceKg + (Number(editingRecord.quantityKg) || 0);
+    }
+    return kpiStats.estimatedStockBalanceKg;
+  }, [kpiStats.estimatedStockBalanceKg, editingRecord]);
+
+  // Kalkulasi otomatis penyesuaian saldo akhir stok aktual
+  const reconciliationPreview = useMemo(() => {
+    if (!formState.matchStockBalance) return null;
+    const trimmed = formState.targetEndingStockKg.trim();
+    if (!trimmed) {
+      return {
+        isValid: false,
+        targetKg: NaN,
+        requiredOutgoingKg: 0,
+        message: 'Masukkan target saldo akhir stok aktual (Kg).',
+      };
+    }
+    const targetKg = Math.round(Number(trimmed));
+    if (!Number.isFinite(targetKg) || targetKg < 0) {
+      return {
+        isValid: false,
+        targetKg: NaN,
+        requiredOutgoingKg: 0,
+        message: 'Target saldo akhir stok harus berupa angka ≥ 0 Kg.',
+      };
+    }
+    const requiredOutgoingKg = Math.round(baseStockBalanceKg - targetKg);
+    if (requiredOutgoingKg <= 0) {
+      return {
+        isValid: false,
+        targetKg,
+        requiredOutgoingKg,
+        message:
+          requiredOutgoingKg === 0
+            ? `Saldo stok sistem saat ini (${baseStockBalanceKg.toLocaleString('id-ID')} Kg) sudah tepat sama dengan target ${targetKg.toLocaleString('id-ID')} Kg.`
+            : `Target saldo akhir (${targetKg.toLocaleString('id-ID')} Kg) melebihi saldo stok sistem saat ini (${baseStockBalanceKg.toLocaleString('id-ID')} Kg), sehingga tidak perlu penambahan pengeluaran.`,
+      };
+    }
+    return {
+      isValid: true,
+      targetKg,
+      requiredOutgoingKg,
+      message: null,
+    };
+  }, [formState.matchStockBalance, formState.targetEndingStockKg, baseStockBalanceKg]);
+
+  const periodDayCount = useMemo(() => {
+    if (formState.dateMode !== 'PERIOD') return 1;
+    return countDaysInclusive(formState.periodStartDate, formState.periodEndDate);
+  }, [formState.dateMode, formState.periodStartDate, formState.periodEndDate]);
+
+  const effectiveQuantityKg = useMemo(() => {
+    if (formState.matchStockBalance) {
+      return reconciliationPreview?.isValid ? reconciliationPreview.requiredOutgoingKg : 0;
+    }
+    const parsed = Number(formState.quantityKg);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+  }, [formState.matchStockBalance, formState.quantityKg, reconciliationPreview]);
+
+  const projectedEndingStockKg = useMemo(
+    () => Math.round(baseStockBalanceKg - effectiveQuantityKg),
+    [baseStockBalanceKg, effectiveQuantityKg]
+  );
+
+  const openAddModal = (options?: { enableReconcile?: boolean }) => {
+    const enableReconcile = Boolean(options?.enableReconcile);
+    const todayNow = getTodayLocalDateStr();
+    const defaultStart =
+      earliestIncomingDateStr && earliestIncomingDateStr <= todayNow
+        ? earliestIncomingDateStr
+        : todayNow;
+    const autoDiffKg = Math.round(kpiStats.estimatedStockBalanceKg - PRESET_TARGET_STOCK_BALANCE_KG);
+
     setEditingRecord(null);
     setFormError(null);
     setLastSingleShift('SHIFT 1');
     setFormState({
-      date: getTodayLocalDateStr(),
+      dateMode: 'DAILY',
+      periodSaveMode: 'SPLIT_DAILY',
+      date: todayNow,
+      periodStartDate: defaultStart,
+      periodEndDate: todayNow,
       time: getNowLocalTimeStr(),
-      shift: 'SHIFT 1',
+      shift: enableReconcile ? 'ALL SHIFT' : 'SHIFT 1',
       destinationUnit: 'Boiler FBC 1',
       sourceStockpile: 'Coal Storage',
-      quantityKg: '',
+      quantityKg: enableReconcile && autoDiffKg > 0 ? String(autoDiffKg) : '',
+      matchStockBalance: enableReconcile,
+      targetEndingStockKg: String(PRESET_TARGET_STOCK_BALANCE_KG),
       equipmentUsed: 'Wheel Loader',
       operatorName: '',
       supervisorName: '',
@@ -589,13 +788,25 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
     if (rec.shift === 'SHIFT 1' || rec.shift === 'SHIFT 2' || rec.shift === 'SHIFT 3') {
       setLastSingleShift(rec.shift);
     }
+    const hasPeriod = Boolean(
+      rec.periodStartDate && rec.periodEndDate && rec.periodStartDate !== rec.periodEndDate
+    );
     setFormState({
+      dateMode: hasPeriod ? 'PERIOD' : 'DAILY',
+      periodSaveMode: 'SINGLE_SUMMARY',
       date: rec.date || getTodayLocalDateStr(),
+      periodStartDate: rec.periodStartDate || rec.date || getTodayLocalDateStr(),
+      periodEndDate: rec.periodEndDate || rec.date || getTodayLocalDateStr(),
       time: rec.time || '08:00',
       shift: rec.shift || 'SHIFT 1',
       destinationUnit: normalizeBoilerUnitName(rec.destinationUnit) || 'Boiler FBC 1',
       sourceStockpile: rec.sourceStockpile || '',
       quantityKg: rec.quantityKg > 0 ? String(rec.quantityKg) : '',
+      matchStockBalance: Boolean(rec.isStockReconciliation),
+      targetEndingStockKg:
+        typeof rec.targetStockBalanceKg === 'number' && Number.isFinite(rec.targetStockBalanceKg)
+          ? String(rec.targetStockBalanceKg)
+          : String(PRESET_TARGET_STOCK_BALANCE_KG),
       equipmentUsed: rec.equipmentUsed || '',
       operatorName: rec.operatorName || '',
       supervisorName: rec.supervisorName || '',
@@ -604,15 +815,68 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
     setIsFormModalOpen(true);
   };
 
+  const handleToggleMatchStockBalance = (checked: boolean) => {
+    setFormError(null);
+    setFormState((prev) => {
+      if (!checked) {
+        return { ...prev, matchStockBalance: false };
+      }
+      const targetStr = prev.targetEndingStockKg.trim() || String(PRESET_TARGET_STOCK_BALANCE_KG);
+      const targetNum = Math.round(Number(targetStr));
+      const diff = Number.isFinite(targetNum) ? Math.round(baseStockBalanceKg - targetNum) : 0;
+      return {
+        ...prev,
+        matchStockBalance: true,
+        targetEndingStockKg: targetStr,
+        quantityKg: diff > 0 ? String(diff) : '',
+      };
+    });
+  };
+
+  const handleTargetEndingStockChange = (nextVal: string) => {
+    setFormState((prev) => {
+      const targetNum = nextVal.trim() === '' ? NaN : Math.round(Number(nextVal));
+      const diff =
+        prev.matchStockBalance && Number.isFinite(targetNum) && targetNum >= 0
+          ? Math.round(baseStockBalanceKg - targetNum)
+          : 0;
+      return {
+        ...prev,
+        targetEndingStockKg: nextVal,
+        quantityKg: prev.matchStockBalance ? (diff > 0 ? String(diff) : '') : prev.quantityKg,
+      };
+    });
+  };
+
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
-    const qtyKg = Number(formState.quantityKg);
-    if (!formState.date) {
-      setFormError('Tanggal pengeluaran wajib diisi.');
-      return;
+    if (formState.dateMode === 'DAILY') {
+      if (!formState.date) {
+        setFormError('Tanggal pengeluaran wajib diisi.');
+        return;
+      }
+    } else {
+      if (!formState.periodStartDate || !formState.periodEndDate) {
+        setFormError('Tanggal awal dan tanggal akhir periode wajib diisi.');
+        return;
+      }
+      if (formState.periodEndDate < formState.periodStartDate) {
+        setFormError('Tanggal akhir periode tidak boleh lebih awal dari tanggal awal.');
+        return;
+      }
+      const totalDays = countDaysInclusive(formState.periodStartDate, formState.periodEndDate);
+      if (totalDays <= 0) {
+        setFormError('Rentang tanggal periode tidak valid.');
+        return;
+      }
+      if (!editingRecord && formState.periodSaveMode === 'SPLIT_DAILY' && totalDays > MAX_PERIOD_SPLIT_DAYS) {
+        setFormError(`Mode Bagi Rata Per Hari maksimal ${MAX_PERIOD_SPLIT_DAYS} hari. Gunakan mode 1 Baris Rekap Periode untuk rentang lebih panjang.`);
+        return;
+      }
     }
+
     if (!formState.destinationUnit.trim()) {
       setFormError('Unit tujuan pemakaian/pengeluaran wajib diisi.');
       return;
@@ -621,6 +885,19 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
       setFormError('Asal stockpile batubara wajib diisi.');
       return;
     }
+
+    if (formState.matchStockBalance && (!reconciliationPreview || !reconciliationPreview.isValid)) {
+      setFormError(
+        reconciliationPreview?.message ||
+          'Target saldo akhir stok tidak valid untuk menghitung pengeluaran otomatis.'
+      );
+      return;
+    }
+
+    const qtyKg = formState.matchStockBalance
+      ? reconciliationPreview!.requiredOutgoingKg
+      : Math.round(Number(formState.quantityKg));
+
     if (!Number.isFinite(qtyKg) || qtyKg <= 0) {
       setFormError('Qty pengeluaran (Kg) harus lebih besar dari 0.');
       return;
@@ -630,28 +907,108 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
       return;
     }
 
-    const payload = {
-      date: formState.date,
+    const targetStockKg =
+      formState.matchStockBalance && reconciliationPreview?.isValid
+        ? reconciliationPreview.targetKg
+        : undefined;
+
+    const baseNoteText = formState.notes.trim();
+    const periodLabel =
+      formState.dateMode === 'PERIOD'
+        ? `${formatDisplayDate(formState.periodStartDate)} s/d ${formatDisplayDate(formState.periodEndDate)}`
+        : '';
+
+    const buildFinalNote = (extraSuffix?: string): string | undefined => {
+      const parts: string[] = [];
+      if (baseNoteText) {
+        parts.push(baseNoteText);
+      } else if (formState.matchStockBalance && targetStockKg !== undefined) {
+        parts.push(
+          `Penyesuaian saldo akhir stok aktual ke ${targetStockKg.toLocaleString('id-ID')} Kg${
+            periodLabel ? ` (Periode ${periodLabel})` : ''
+          }`
+        );
+      } else if (periodLabel) {
+        parts.push(`Pengeluaran periode ${periodLabel}`);
+      }
+      if (extraSuffix) {
+        parts.push(extraSuffix);
+      }
+      return parts.length > 0 ? parts.join(' · ') : undefined;
+    };
+
+    const commonFields = {
       time: formState.time || getNowLocalTimeStr(),
       shift: formState.shift,
       destinationUnit: formState.destinationUnit.trim(),
       sourceStockpile: formState.sourceStockpile.trim(),
-      quantityKg: Math.round(qtyKg),
-      quantityTons: Number((qtyKg / 1000).toFixed(3)),
       equipmentUsed: formState.equipmentUsed.trim() || undefined,
       operatorName: formState.operatorName.trim(),
       supervisorName: formState.supervisorName.trim() || undefined,
-      notes: formState.notes.trim() || undefined,
+      isStockReconciliation: formState.matchStockBalance || undefined,
+      targetStockBalanceKg: targetStockKg,
     };
 
     if (editingRecord) {
+      const isPeriod = formState.dateMode === 'PERIOD';
       onUpdateRecord({
         ...editingRecord,
-        ...payload,
+        ...commonFields,
+        date: isPeriod ? formState.periodEndDate : formState.date,
+        periodStartDate: isPeriod ? formState.periodStartDate : undefined,
+        periodEndDate: isPeriod ? formState.periodEndDate : undefined,
+        quantityKg: qtyKg,
+        quantityTons: Number((qtyKg / 1000).toFixed(3)),
+        notes: buildFinalNote(),
         updatedAt: new Date().toISOString(),
       });
+    } else if (formState.dateMode === 'PERIOD') {
+      const dates = enumerateDatesInRange(formState.periodStartDate, formState.periodEndDate);
+      if (formState.periodSaveMode === 'SPLIT_DAILY' && dates.length > 1) {
+        if (qtyKg < dates.length) {
+          setFormError(
+            `Total Qty (${qtyKg.toLocaleString('id-ID')} Kg) lebih kecil dari jumlah hari (${dates.length} hari). Pilih mode "1 Baris Rekap Periode" atau perpendek rentang tanggal.`
+          );
+          return;
+        }
+        const dailySplits = distributeQuantityAcrossDays(qtyKg, dates.length);
+        const batchPayloads: Omit<CoalOutgoingRecord, 'id' | 'createdAt' | 'updatedAt'>[] = dates.map(
+          (dayStr, idx) => {
+            const dayKg = dailySplits[idx];
+            return {
+              ...commonFields,
+              date: dayStr,
+              quantityKg: dayKg,
+              quantityTons: Number((dayKg / 1000).toFixed(3)),
+              notes: buildFinalNote(`Hari ke-${idx + 1}/${dates.length}`),
+            };
+          }
+        );
+
+        if (onAddRecordsBatch) {
+          onAddRecordsBatch(batchPayloads);
+        } else {
+          batchPayloads.forEach((p) => onAddRecord(p));
+        }
+      } else {
+        onAddRecord({
+          ...commonFields,
+          date: formState.periodEndDate,
+          periodStartDate: formState.periodStartDate,
+          periodEndDate: formState.periodEndDate,
+          quantityKg: qtyKg,
+          quantityTons: Number((qtyKg / 1000).toFixed(3)),
+          notes: buildFinalNote(),
+        });
+      }
     } else {
-      onAddRecord(payload);
+      onAddRecord({
+        ...commonFields,
+        date: formState.date,
+        quantityKg: qtyKg,
+        quantityTons: Number((qtyKg / 1000).toFixed(3)),
+        notes: buildFinalNote(),
+      });
     }
 
     setIsFormModalOpen(false);
@@ -675,7 +1032,9 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
     ];
 
     const rows = filteredRecords.map((r) => [
-      formatDisplayDate(r.date),
+      r.periodStartDate && r.periodEndDate && r.periodStartDate !== r.periodEndDate
+        ? `${formatDisplayDate(r.periodStartDate)} - ${formatDisplayDate(r.periodEndDate)}`
+        : formatDisplayDate(r.date),
       r.time || '',
       r.shift,
       r.destinationUnit,
@@ -696,8 +1055,8 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   };
 
   const parsedPreviewTons =
-    Number(formState.quantityKg) > 0
-      ? (Number(formState.quantityKg) / 1000).toLocaleString('id-ID', {
+    effectiveQuantityKg > 0
+      ? (effectiveQuantityKg / 1000).toLocaleString('id-ID', {
           minimumFractionDigits: 2,
           maximumFractionDigits: 3,
         })
@@ -713,18 +1072,28 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
             <span className="text-slate-900">Operasional Pengeluaran Batubara</span>
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
-            Pencatatan harian pengeluaran & pemakaian batubara dari stockpile ke boiler, unit produksi, maupun transfer internal
+            Pencatatan pengeluaran batubara harian maupun per periode serta penyesuaian saldo akhir stok aktual
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={openAddModal}
+            onClick={() => openAddModal()}
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Input Pengeluaran Batubara</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openAddModal({ enableReconcile: true })}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-bold rounded-lg border border-sky-300 transition-colors shadow-xs cursor-pointer"
+            title="Hitung otomatis pengeluaran agar saldo akhir stok sistem sama dengan saldo aktual (default 40.214 Kg)"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-700" />
+            <span>Samakan Saldo Akhir (40.214 Kg)</span>
           </button>
 
           <button
@@ -812,8 +1181,8 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Scope Hari Ini / Semua */}
-          <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-300 shadow-2xs">
+          {/* Scope Semua / Hari Ini / Per Periode */}
+          <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-lg border border-slate-300 shadow-2xs">
             <button
               type="button"
               onClick={() => setDateScope('ALL')}
@@ -836,7 +1205,49 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
             >
               Hari Ini ({kpiStats.todayCount})
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDateScope('PERIOD');
+                if (!filterPeriodStart) {
+                  setFilterPeriodStart(defaultPeriodStartDate);
+                }
+                if (!filterPeriodEnd) {
+                  setFilterPeriodEnd(todayStr);
+                }
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                dateScope === 'PERIOD'
+                  ? 'bg-amber-500 text-slate-950 font-bold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarRange className="w-3.5 h-3.5" />
+              <span>Per Periode</span>
+            </button>
           </div>
+
+          {dateScope === 'PERIOD' && (
+            <div className="flex flex-wrap items-center gap-1.5 bg-amber-50/70 px-2.5 py-1 rounded-lg border border-amber-300 text-xs">
+              <span className="font-bold text-amber-900">Dari:</span>
+              <input
+                type="date"
+                aria-label="Filter Periode Dari Tanggal"
+                value={filterPeriodStart}
+                onChange={(e) => setFilterPeriodStart(e.target.value)}
+                className="px-2 py-0.5 rounded border border-amber-300 bg-white text-slate-800 font-mono-num text-xs focus:outline-none focus:border-amber-500"
+              />
+              <span className="font-bold text-amber-900">s/d:</span>
+              <input
+                type="date"
+                aria-label="Filter Periode Sampai Tanggal"
+                value={filterPeriodEnd}
+                min={filterPeriodStart || undefined}
+                onChange={(e) => setFilterPeriodEnd(e.target.value)}
+                className="px-2 py-0.5 rounded border border-amber-300 bg-white text-slate-800 font-mono-num text-xs focus:outline-none focus:border-amber-500"
+              />
+            </div>
+          )}
 
           {/* Shift Filter */}
           <div className="flex flex-wrap items-center gap-1 bg-white p-1 rounded-lg border border-slate-300 shadow-2xs">
@@ -1108,7 +1519,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                         </p>
                         <button
                           type="button"
-                          onClick={openAddModal}
+                          onClick={() => openAddModal()}
                           className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-lg transition-colors cursor-pointer"
                         >
                           <Plus className="w-4 h-4" />
@@ -1141,14 +1552,40 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                         : rec.shift === 'SHIFT 2'
                           ? 'bg-sky-50 text-sky-900 border-sky-300'
                           : 'bg-indigo-50 text-indigo-900 border-indigo-300';
+                  const isPeriodRec = Boolean(
+                    rec.periodStartDate &&
+                      rec.periodEndDate &&
+                      rec.periodStartDate !== rec.periodEndDate
+                  );
+                  const recPeriodDays = isPeriodRec
+                    ? countDaysInclusive(rec.periodStartDate, rec.periodEndDate)
+                    : 1;
 
                   return (
                     <tr key={rec.id} className="hover:bg-slate-50 transition-colors">
                       <td className="py-3 px-3 whitespace-nowrap font-mono-num">
-                        <div className="font-bold text-slate-900">{formatDisplayDate(rec.date)}</div>
-                        <div className="text-[11px] text-amber-800 font-semibold">
-                          {rec.time ? `${rec.time} WIB` : '-'}
-                        </div>
+                        {isPeriodRec ? (
+                          <div>
+                            <div className="font-bold text-slate-900">
+                              {formatDisplayDate(rec.periodStartDate)} – {formatDisplayDate(rec.periodEndDate)}
+                            </div>
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-800">
+                                Periode {recPeriodDays} Hari
+                              </span>
+                              <span className="text-[10.5px] text-amber-800 font-semibold">
+                                {rec.time ? `${rec.time} WIB` : ''}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="font-bold text-slate-900">{formatDisplayDate(rec.date)}</div>
+                            <div className="text-[11px] text-amber-800 font-semibold">
+                              {rec.time ? `${rec.time} WIB` : '-'}
+                            </div>
+                          </>
+                        )}
                       </td>
 
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -1187,7 +1624,20 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                         )}
                       </td>
 
-                      <td className="py-3 px-3 min-w-[150px] max-w-[240px]">
+                      <td className="py-3 px-3 min-w-[150px] max-w-[260px]">
+                        {rec.isStockReconciliation && (
+                          <div className="mb-1">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-800 font-mono-num">
+                              <SlidersHorizontal className="w-2.5 h-2.5" />
+                              <span>
+                                Samakan Saldo
+                                {typeof rec.targetStockBalanceKg === 'number'
+                                  ? ` → ${rec.targetStockBalanceKg.toLocaleString('id-ID')} Kg`
+                                  : ''}
+                              </span>
+                            </span>
+                          </div>
+                        )}
                         <div className="text-[11px] text-slate-700 whitespace-normal break-words leading-snug">
                           {rec.notes || <span className="text-slate-400">-</span>}
                         </div>
@@ -1969,93 +2419,475 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Tanggal Pengeluaran *
-                    </label>
-                    <div className="relative">
-                      <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-                      <input
-                        type="date"
-                        required
-                        value={formState.date}
-                        onChange={(e) => setFormState((prev) => ({ ...prev, date: e.target.value }))}
-                        className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-mono-num"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Jam Pencatatan
-                    </label>
-                    <div className="relative">
-                      <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-                      <input
-                        type="time"
-                        value={formState.time}
-                        onChange={(e) => setFormState((prev) => ({ ...prev, time: e.target.value }))}
-                        className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-mono-num"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                      <label className="text-xs font-bold text-slate-700">
-                        Shift Kerja *
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-emerald-300 bg-emerald-50 text-[11px] font-bold text-emerald-900 cursor-pointer select-none hover:bg-emerald-100 transition-colors">
-                        <input
-                          type="checkbox"
-                          checked={formState.shift === 'ALL SHIFT'}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              if (formState.shift !== 'ALL SHIFT') {
-                                setLastSingleShift(formState.shift);
-                              }
-                              setFormState((prev) => ({ ...prev, shift: 'ALL SHIFT' }));
-                            } else {
-                              setFormState((prev) => ({ ...prev, shift: lastSingleShift }));
-                            }
-                          }}
-                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
-                        />
-                        <span>Mode All Shift (Shift 1–3)</span>
-                      </label>
+                {/* Mode Tanggal Pengeluaran: Harian vs Per Periode */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <CalendarRange className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
+                        Mode Tanggal Pengeluaran
+                      </span>
                     </div>
 
-                    <select
-                      value={formState.shift}
-                      onChange={(e) => {
-                        const val = e.target.value as 'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3' | 'ALL SHIFT';
-                        if (val !== 'ALL SHIFT') {
-                          setLastSingleShift(val);
+                    <div className="inline-flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-300 shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormState((prev) => ({ ...prev, dateMode: 'DAILY' }))
                         }
-                        setFormState((prev) => ({
-                          ...prev,
-                          shift: val,
-                        }));
-                      }}
-                      className={`w-full px-3 py-2.5 rounded-lg border text-xs sm:text-sm font-semibold cursor-pointer ${
-                        formState.shift === 'ALL SHIFT'
-                          ? 'border-emerald-400 bg-emerald-50/40 text-emerald-950'
-                          : 'border-slate-300'
-                      }`}
-                    >
-                      <option value="SHIFT 1">SHIFT 1</option>
-                      <option value="SHIFT 2">SHIFT 2</option>
-                      <option value="SHIFT 3">SHIFT 3</option>
-                      <option value="ALL SHIFT">ALL SHIFT (Total Pengeluaran Shift 1–3)</option>
-                    </select>
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          formState.dateMode === 'DAILY'
+                            ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>Pengeluaran Harian</span>
+                      </button>
 
-                    {formState.shift === 'ALL SHIFT' && (
-                      <p className="mt-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1">
-                        Mode All Shift aktif: Qty dicatat sebagai pengeluaran total akumulasi Shift 1 s/d Shift 3.
-                      </p>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            dateMode: 'PERIOD',
+                            periodStartDate: prev.periodStartDate || defaultPeriodStartDate,
+                            periodEndDate: prev.periodEndDate || prev.date || todayStr,
+                          }))
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                          formState.dateMode === 'PERIOD'
+                            ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <CalendarRange className="w-3.5 h-3.5" />
+                        <span>Per Periode (Dari – Sampai)</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {formState.dateMode === 'DAILY' ? (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Tanggal Pengeluaran *
+                        </label>
+                        <div className="relative">
+                          <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                          <input
+                            type="date"
+                            required
+                            value={formState.date}
+                            onChange={(e) => setFormState((prev) => ({ ...prev, date: e.target.value }))}
+                            className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono-num"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Jam Pencatatan
+                        </label>
+                        <div className="relative">
+                          <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                          <input
+                            type="time"
+                            value={formState.time}
+                            onChange={(e) => setFormState((prev) => ({ ...prev, time: e.target.value }))}
+                            className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono-num"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                          <label className="text-xs font-bold text-slate-700">
+                            Shift Kerja *
+                          </label>
+                          <label className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border border-emerald-300 bg-emerald-50 text-[11px] font-bold text-emerald-900 cursor-pointer select-none hover:bg-emerald-100 transition-colors">
+                            <input
+                              type="checkbox"
+                              checked={formState.shift === 'ALL SHIFT'}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  if (formState.shift !== 'ALL SHIFT') {
+                                    setLastSingleShift(formState.shift);
+                                  }
+                                  setFormState((prev) => ({ ...prev, shift: 'ALL SHIFT' }));
+                                } else {
+                                  setFormState((prev) => ({ ...prev, shift: lastSingleShift }));
+                                }
+                              }}
+                              className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+                            />
+                            <span>Mode All Shift (Shift 1–3)</span>
+                          </label>
+                        </div>
+
+                        <select
+                          value={formState.shift}
+                          onChange={(e) => {
+                            const val = e.target.value as 'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3' | 'ALL SHIFT';
+                            if (val !== 'ALL SHIFT') {
+                              setLastSingleShift(val);
+                            }
+                            setFormState((prev) => ({
+                              ...prev,
+                              shift: val,
+                            }));
+                          }}
+                          className={`w-full px-3 py-2.5 rounded-lg border text-xs sm:text-sm font-semibold cursor-pointer ${
+                            formState.shift === 'ALL SHIFT'
+                              ? 'border-emerald-400 bg-emerald-50/40 text-emerald-950'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        >
+                          <option value="SHIFT 1">SHIFT 1</option>
+                          <option value="SHIFT 2">SHIFT 2</option>
+                          <option value="SHIFT 3">SHIFT 3</option>
+                          <option value="ALL SHIFT">ALL SHIFT (Total Pengeluaran Shift 1–3)</option>
+                        </select>
+
+                        {formState.shift === 'ALL SHIFT' && (
+                          <p className="mt-1.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1">
+                            Mode All Shift aktif: Qty dicatat sebagai pengeluaran total akumulasi Shift 1 s/d Shift 3.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                            Dari Tanggal *
+                          </label>
+                          <div className="relative">
+                            <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                            <input
+                              type="date"
+                              required
+                              value={formState.periodStartDate}
+                              onChange={(e) =>
+                                setFormState((prev) => ({
+                                  ...prev,
+                                  periodStartDate: e.target.value,
+                                  periodEndDate:
+                                    prev.periodEndDate && prev.periodEndDate < e.target.value
+                                      ? e.target.value
+                                      : prev.periodEndDate,
+                                }))
+                              }
+                              className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono-num"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                            Sampai Tanggal *
+                          </label>
+                          <div className="relative">
+                            <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                            <input
+                              type="date"
+                              required
+                              min={formState.periodStartDate || undefined}
+                              value={formState.periodEndDate}
+                              onChange={(e) =>
+                                setFormState((prev) => ({ ...prev, periodEndDate: e.target.value }))
+                              }
+                              className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono-num"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                            Jam Pencatatan
+                          </label>
+                          <div className="relative">
+                            <Clock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+                            <input
+                              type="time"
+                              value={formState.time}
+                              onChange={(e) => setFormState((prev) => ({ ...prev, time: e.target.value }))}
+                              className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-mono-num"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
+                            <label className="text-xs font-bold text-slate-700">
+                              Shift Kerja *
+                            </label>
+                            <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-[10.5px] font-bold text-emerald-900 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={formState.shift === 'ALL SHIFT'}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    if (formState.shift !== 'ALL SHIFT') {
+                                      setLastSingleShift(formState.shift);
+                                    }
+                                    setFormState((prev) => ({ ...prev, shift: 'ALL SHIFT' }));
+                                  } else {
+                                    setFormState((prev) => ({ ...prev, shift: lastSingleShift }));
+                                  }
+                                }}
+                                className="w-3 h-3 accent-emerald-600 rounded cursor-pointer"
+                              />
+                              <span>All Shift</span>
+                            </label>
+                          </div>
+
+                          <select
+                            value={formState.shift}
+                            onChange={(e) => {
+                              const val = e.target.value as 'SHIFT 1' | 'SHIFT 2' | 'SHIFT 3' | 'ALL SHIFT';
+                              if (val !== 'ALL SHIFT') {
+                                setLastSingleShift(val);
+                              }
+                              setFormState((prev) => ({ ...prev, shift: val }));
+                            }}
+                            className={`w-full px-3 py-2.5 rounded-lg border text-xs sm:text-sm font-semibold cursor-pointer ${
+                              formState.shift === 'ALL SHIFT'
+                                ? 'border-emerald-400 bg-emerald-50/40 text-emerald-950'
+                                : 'border-slate-300 bg-white'
+                            }`}
+                          >
+                            <option value="SHIFT 1">SHIFT 1</option>
+                            <option value="SHIFT 2">SHIFT 2</option>
+                            <option value="SHIFT 3">SHIFT 3</option>
+                            <option value="ALL SHIFT">ALL SHIFT (Shift 1–3)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Ringkasan Rentang Periode & Pilihan Cara Simpan */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white border border-sky-200 px-3.5 py-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-100 text-sky-900 font-bold font-mono-num">
+                            <Layers className="w-3.5 h-3.5" />
+                            <span>
+                              {periodDayCount > 0 ? `${periodDayCount} Hari` : 'Rentang tidak valid'}
+                            </span>
+                          </span>
+                          <span className="text-slate-700 font-medium">
+                            {formatDisplayDate(formState.periodStartDate)} s/d{' '}
+                            {formatDisplayDate(formState.periodEndDate)}
+                          </span>
+                          {earliestIncomingDateStr &&
+                            earliestIncomingDateStr !== formState.periodStartDate && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFormState((prev) => ({
+                                    ...prev,
+                                    periodStartDate: earliestIncomingDateStr,
+                                    periodEndDate: todayStr,
+                                  }))
+                                }
+                                className="text-[11px] font-bold text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                              >
+                                Gunakan sejak penerimaan pertama ({formatDisplayDate(earliestIncomingDateStr)})
+                              </button>
+                            )}
+                        </div>
+
+                        {!editingRecord && periodDayCount > 1 && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-bold text-slate-600">Simpan sebagai:</span>
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-amber-50">
+                              <input
+                                type="radio"
+                                name="periodSaveMode"
+                                checked={formState.periodSaveMode === 'SPLIT_DAILY'}
+                                onChange={() =>
+                                  setFormState((prev) => ({
+                                    ...prev,
+                                    periodSaveMode: 'SPLIT_DAILY',
+                                  }))
+                                }
+                                className="accent-amber-600 cursor-pointer"
+                              />
+                              <span>Bagi Rata Per Hari ({periodDayCount} catatan)</span>
+                            </label>
+                            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-semibold text-slate-800 cursor-pointer hover:bg-amber-50">
+                              <input
+                                type="radio"
+                                name="periodSaveMode"
+                                checked={formState.periodSaveMode === 'SINGLE_SUMMARY'}
+                                onChange={() =>
+                                  setFormState((prev) => ({
+                                    ...prev,
+                                    periodSaveMode: 'SINGLE_SUMMARY',
+                                  }))
+                                }
+                                className="accent-amber-600 cursor-pointer"
+                              />
+                              <span>1 Baris Rekap Periode</span>
+                            </label>
+                          </div>
+                        )}
+                      </div>
+
+                      {!editingRecord &&
+                        periodDayCount > 1 &&
+                        effectiveQuantityKg > 0 && (
+                          <div className="text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 font-medium">
+                            {formState.periodSaveMode === 'SPLIT_DAILY' ? (
+                              <>
+                                Total <strong className="font-mono-num">{effectiveQuantityKg.toLocaleString('id-ID')} Kg</strong>{' '}
+                                akan dibagi presisi ke <strong className="font-mono-num">{periodDayCount} hari</strong>{' '}
+                                (rata-rata{' '}
+                                <strong className="font-mono-num">
+                                  ±{Math.round(effectiveQuantityKg / periodDayCount).toLocaleString('id-ID')} Kg/hari
+                                </strong>
+                                , grafik tren stok &amp; pemakaian harian langsung terbentuk otomatis).
+                              </>
+                            ) : (
+                              <>
+                                Dicatat sebagai <strong>1 baris rekap periode</strong> ({formatDisplayDate(formState.periodStartDate)} –{' '}
+                                {formatDisplayDate(formState.periodEndDate)}) sebesar{' '}
+                                <strong className="font-mono-num">{effectiveQuantityKg.toLocaleString('id-ID')} Kg</strong>{' '}
+                                (rata-rata ±{Math.round(effectiveQuantityKg / periodDayCount).toLocaleString('id-ID')} Kg/hari).
+                              </>
+                            )}
+                          </div>
+                        )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Panel Penyesuaian / Samakan Saldo Akhir Stok Aktual */}
+                <div
+                  className={`rounded-xl border p-4 transition-colors space-y-3 ${
+                    formState.matchStockBalance
+                      ? 'bg-sky-50/75 border-sky-300'
+                      : 'bg-white border-slate-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={formState.matchStockBalance}
+                        onChange={(e) => handleToggleMatchStockBalance(e.target.checked)}
+                        className="w-4 h-4 accent-sky-600 rounded cursor-pointer"
+                      />
+                      <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                        <SlidersHorizontal className="w-4 h-4 text-sky-700" />
+                        <span>Samakan dengan Kondisi Saldo Akhir Stok Aktual (Stock Opname)</span>
+                      </span>
+                    </label>
+
+                    <span className="text-[11px] font-mono-num font-semibold text-slate-600">
+                      Saldo Sistem Saat Ini:{' '}
+                      <strong className="text-slate-900">
+                        {baseStockBalanceKg.toLocaleString('id-ID')} Kg
+                      </strong>{' '}
+                      ({(baseStockBalanceKg / 1000).toLocaleString('id-ID', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      Ton)
+                    </span>
+                  </div>
+
+                  {formState.matchStockBalance && (
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="rounded-lg bg-white border border-slate-200 p-3">
+                          <div className="text-[11px] font-semibold text-slate-500">
+                            Saldo Stok Sistem Saat Ini
+                          </div>
+                          <div className="text-base font-extrabold text-slate-900 font-mono-num mt-0.5">
+                            {baseStockBalanceKg.toLocaleString('id-ID')} Kg
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono-num">
+                            {(baseStockBalanceKg / 1000).toLocaleString('id-ID', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}{' '}
+                            Ton
+                          </div>
+                        </div>
+
+                        <div className="rounded-lg bg-white border-2 border-sky-400 p-3">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="text-[11px] font-bold text-sky-900">
+                              Target Saldo Akhir Aktual (Kg) *
+                            </label>
+                            {formState.targetEndingStockKg !== String(PRESET_TARGET_STOCK_BALANCE_KG) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleTargetEndingStockChange(String(PRESET_TARGET_STOCK_BALANCE_KG))
+                                }
+                                className="text-[10.5px] font-bold text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                              >
+                                Preset 40.214 Kg
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="number"
+                            min={0}
+                            step="1"
+                            placeholder="Contoh: 40214"
+                            value={formState.targetEndingStockKg}
+                            onChange={(e) => handleTargetEndingStockChange(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-sm font-mono-num font-extrabold text-sky-950 focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+
+                        <div className="rounded-lg bg-emerald-50 border border-emerald-300 p-3">
+                          <div className="text-[11px] font-bold text-emerald-800">
+                            Qty Pengeluaran Otomatis
+                          </div>
+                          <div className="text-base font-extrabold text-emerald-950 font-mono-num mt-0.5">
+                            {reconciliationPreview?.isValid
+                              ? `${reconciliationPreview.requiredOutgoingKg.toLocaleString('id-ID')} Kg`
+                              : '0 Kg'}
+                          </div>
+                          <div className="text-[11px] text-emerald-800 font-mono-num">
+                            {reconciliationPreview?.isValid
+                              ? `${(reconciliationPreview.requiredOutgoingKg / 1000).toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })} Ton`
+                              : 'Menunggu target valid'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {reconciliationPreview?.isValid ? (
+                        <div className="flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-300 px-3 py-2 text-xs font-semibold text-emerald-900">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>
+                            Setelah disimpan, Estimasi Saldo Stok Batubara sistem akan tepat menjadi{' '}
+                            <strong className="font-mono-num">
+                              {projectedEndingStockKg.toLocaleString('id-ID')} Kg (
+                              {(projectedEndingStockKg / 1000).toLocaleString('id-ID', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              Ton)
+                            </strong>
+                            .
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-800">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>{reconciliationPreview?.message}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2106,9 +2938,13 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   <div>
                     <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
                       <span>
-                        {formState.shift === 'ALL SHIFT'
-                          ? 'Qty Pengeluaran Total Shift 1–3 (Kg) *'
-                          : 'Qty Pengeluaran (Kg) *'}
+                        {formState.matchStockBalance
+                          ? 'Qty Pengeluaran Penyesuaian Saldo (Kg) *'
+                          : formState.dateMode === 'PERIOD'
+                            ? 'Total Qty Pengeluaran Periode (Kg) *'
+                            : formState.shift === 'ALL SHIFT'
+                              ? 'Qty Pengeluaran Total Shift 1–3 (Kg) *'
+                              : 'Qty Pengeluaran (Kg) *'}
                       </span>
                       <span className="font-mono-num text-amber-800 font-bold">
                         ≈ {parsedPreviewTons} Ton
@@ -2119,13 +2955,47 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                       required
                       min={1}
                       step="any"
+                      readOnly={formState.matchStockBalance}
                       placeholder="Contoh: 15000"
-                      value={formState.quantityKg}
+                      value={
+                        formState.matchStockBalance
+                          ? reconciliationPreview?.isValid
+                            ? String(reconciliationPreview.requiredOutgoingKg)
+                            : ''
+                          : formState.quantityKg
+                      }
                       onChange={(e) =>
                         setFormState((prev) => ({ ...prev, quantityKg: e.target.value }))
                       }
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-mono-num font-bold"
+                      className={`w-full px-3.5 py-2.5 rounded-lg border text-xs sm:text-sm font-mono-num font-bold ${
+                        formState.matchStockBalance
+                          ? 'border-sky-300 bg-sky-50/70 text-sky-950 cursor-not-allowed'
+                          : 'border-slate-300'
+                      }`}
                     />
+                    {formState.matchStockBalance ? (
+                      <p className="mt-1 text-[11px] text-sky-800 font-medium">
+                        Terhitung otomatis dari selisih saldo sistem dikurangi target saldo akhir aktual.
+                      </p>
+                    ) : (
+                      effectiveQuantityKg > 0 && (
+                        <p className="mt-1 text-[11px] text-slate-600 font-mono-num">
+                          Estimasi saldo akhir setelah simpan:{' '}
+                          <strong
+                            className={
+                              projectedEndingStockKg < 0 ? 'text-rose-700' : 'text-slate-900'
+                            }
+                          >
+                            {projectedEndingStockKg.toLocaleString('id-ID')} Kg
+                          </strong>{' '}
+                          ({(projectedEndingStockKg / 1000).toLocaleString('id-ID', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          Ton)
+                        </p>
+                      )
+                    )}
                   </div>
 
                   <div>
@@ -2211,7 +3081,17 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors shadow-xs cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{editingRecord ? 'Simpan Perubahan' : 'Simpan Pengeluaran'}</span>
+                  <span>
+                    {editingRecord
+                      ? 'Simpan Perubahan'
+                      : formState.dateMode === 'PERIOD' &&
+                          formState.periodSaveMode === 'SPLIT_DAILY' &&
+                          periodDayCount > 1
+                        ? `Simpan ${periodDayCount} Catatan Harian`
+                        : formState.matchStockBalance
+                          ? 'Simpan & Samakan Saldo'
+                          : 'Simpan Pengeluaran'}
+                  </span>
                 </button>
               </div>
             </form>
