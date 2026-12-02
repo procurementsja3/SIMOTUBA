@@ -966,30 +966,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-300 text-xs">
-          <button
-            type="button"
-            onClick={() => setKpiScope('ALL')}
-            className={`px-3 py-1 rounded-md font-bold transition-colors cursor-pointer ${
-              kpiScope === 'ALL'
-                ? 'bg-amber-500 text-slate-950 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Semua Data ({allCompleted.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setKpiScope('TODAY')}
-            className={`px-3 py-1 rounded-md font-bold transition-colors cursor-pointer ${
-              kpiScope === 'TODAY'
-                ? 'bg-amber-500 text-slate-950 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Hari Ini ({todayCompletedCount})
-          </button>
-        </div>
       </div>
 
       {/* Top Welcome & KPI Metric Strip */}
