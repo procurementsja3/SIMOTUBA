@@ -334,8 +334,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     return dateStr;
   };
 
-  // Selected PO in Modal
-  const initialSelectedPoId = initialPoId || activePos[0]?.id || purchaseOrders[0]?.id || '';
+  // Selected PO in Modal (starts empty unless opened directly for a specific PO so user must pick a PO vendor first)
+  const initialSelectedPoId = initialPoId || '';
   const [selectedPoId, setSelectedPoId] = useState<string>(initialSelectedPoId);
 
   // Single Form State (Allows fluid manual typing and revision)
@@ -359,9 +359,79 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   // Default interval hours for subsequent rows
   const defaultIntervalHours = 2;
 
+  // Batas minimum & standar 1 Ritase pengiriman (33.000 Kg = 33 Ton / 1 Rit)
+  const STANDARD_RIT_KG = 33000;
+  const MIN_PO_REMAINING_FOR_SCHEDULE_KG = STANDARD_RIT_KG;
+
+  const getPoRemainingQuotaKg = (po?: PurchaseOrder | null) =>
+    po ? Math.max(0, Number(po.targetTonnage || 0) - Number(po.receivedTonnage || 0)) : 0;
+
+  // Hitung total jadwal aktif yang sudah tersimpan (belum selesai timbang/dibatalkan) agar tidak terjadi double-deduction
+  const getPoPendingScheduledStats = (po?: PurchaseOrder | null) => {
+    if (!po) return { pendingCount: 0, pendingKg: 0 };
+    const poSchs = schedules.filter(
+      (s) => s.poId === po.id && s.status !== 'CANCELLED' && s.status !== 'REJECTED'
+    );
+    const completedSchIds = new Set<string>();
+    poSchs.forEach((s) => {
+      if (s.status === 'COMPLETED') completedSchIds.add(s.id);
+    });
+    let unlinkedCompletedTxCount = 0;
+    transactions.forEach((t) => {
+      if (t.status !== 'COMPLETED') return;
+      const samePo =
+        t.poId === po.id ||
+        (Boolean(po.poNumber) &&
+          (t.poNumber || '').trim().toUpperCase() === po.poNumber.trim().toUpperCase());
+      if (!samePo) return;
+      if (t.scheduleId && poSchs.some((s) => s.id === t.scheduleId)) {
+        completedSchIds.add(t.scheduleId);
+      } else {
+        unlinkedCompletedTxCount += 1;
+      }
+    });
+    const rawPending = poSchs
+      .filter((s) => !completedSchIds.has(s.id))
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt || b.etaDateTime || 0).getTime() -
+          new Date(a.createdAt || a.etaDateTime || 0).getTime()
+      );
+    const effectivePendingCount = Math.max(0, rawPending.length - unlinkedCompletedTxCount);
+    const effectivePending = rawPending.slice(0, effectivePendingCount);
+    const pendingKg = effectivePending.reduce(
+      (sum, s) => sum + Math.max(0, Number(s.estimatedTonnage || 0)),
+      0
+    );
+    return { pendingCount: effectivePendingCount, pendingKg };
+  };
+
+  // Sisa kuota siap dijadwalkan sebelum pengurangan draf input saat ini
+  const getPoBaseAvailableKg = (po?: PurchaseOrder | null) => {
+    if (!po) return 0;
+    const actualRem = getPoRemainingQuotaKg(po);
+    const { pendingKg } = getPoPendingScheduledStats(po);
+    return Math.max(0, actualRem - pendingKg);
+  };
+
+  const getPoClosedRejectionMessage = (po: PurchaseOrder) => {
+    const actualRemKg = getPoRemainingQuotaKg(po);
+    if (actualRemKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG) {
+      const remTons = (actualRemKg / 1000).toLocaleString('id-ID', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      return `Penambahan jadwal ditolak: Sisa kuota stok PO ${po.poNumber} (${po.supplierName}) tersisa ${actualRemKg.toLocaleString('id-ID')} Kg (${remTons} Ton), sudah kurang dari 33.000 Kg (33 Ton). PO dianggap sudah CLOSE sehingga supplier ini tidak dapat ditambahkan jadwal pengiriman lagi.`;
+    }
+    const { pendingCount } = getPoPendingScheduledStats(po);
+    const baseAvailKg = getPoBaseAvailableKg(po);
+    return `Penambahan jadwal ditolak: Seluruh estimasi ritase untuk PO ${po.poNumber} (${po.supplierName}) sudah terjadwal (${pendingCount} rit aktif). Saldo sisa kuota belum terjadwal tinggal ${baseAvailKg.toLocaleString('id-ID')} Kg (< 33.000 Kg / 1 Rit).`;
+  };
+
   // Watch for initialPoId passed from PO Management
   useEffect(() => {
     if (initialPoId) {
+      const targetPo = purchaseOrders.find((p) => p.id === initialPoId);
       const existingCount = schedules.filter((s) => s.poId === initialPoId).length;
       setSelectedPoId(initialPoId);
       setMultiRows([]);
@@ -370,6 +440,12 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
         startRitNumber: String(existingCount + 1),
       }));
       setManualFeedback(null);
+      if (targetPo && getPoBaseAvailableKg(targetPo) < MIN_PO_REMAINING_FOR_SCHEDULE_KG) {
+        setIsManualPanelOpen(false);
+        setCreateError(getPoClosedRejectionMessage(targetPo));
+      } else {
+        setCreateError(null);
+      }
       setIsModalOpen(true);
       if (onClearInitialPoId) {
         onClearInitialPoId();
@@ -377,24 +453,39 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     }
   }, [initialPoId, onClearInitialPoId]);
 
-  // Selected PO object
-  const currentPo = purchaseOrders.find((p) => p.id === selectedPoId) || activePos[0];
+  // Selected PO object (only active once user explicitly selects a PO)
+  const currentPo = selectedPoId
+    ? purchaseOrders.find((p) => p.id === selectedPoId)
+    : undefined;
+  const hasSelectedPo = Boolean(currentPo);
 
   // Count existing schedules for the currently selected PO
-  const poExistingSchedules = selectedPoId
-    ? schedules.filter((s) => s.poId === selectedPoId)
+  const poExistingSchedules = currentPo
+    ? schedules.filter((s) => s.poId === currentPo.id)
     : [];
   const poScheduleCount = poExistingSchedules.length;
-  const remainingQuota = Math.max(0, MAX_SCHEDULES_PER_PO - poScheduleCount);
-  const isQuotaFull = poScheduleCount >= MAX_SCHEDULES_PER_PO;
+  const remainingQuota = currentPo ? Math.max(0, MAX_SCHEDULES_PER_PO - poScheduleCount) : 0;
+  const isQuotaFull = Boolean(currentPo) && poScheduleCount >= MAX_SCHEDULES_PER_PO;
 
-  const poRemainingKg = currentPo
-    ? Math.max(0, Number(currentPo.targetTonnage || 0) - Number(currentPo.receivedTonnage || 0))
-    : 0;
-  const poScheduledKg = poExistingSchedules
-    .filter((s) => s.status !== 'CANCELLED')
-    .reduce((sum, s) => sum + Number(s.estimatedTonnage || 0), 0);
-  const poUnscheduledKg = Math.max(0, poRemainingKg - poScheduledKg);
+  const poRemainingKg = getPoRemainingQuotaKg(currentPo);
+  const { pendingCount: poPendingScheduledCount, pendingKg: poPendingScheduledKg } =
+    getPoPendingScheduledStats(currentPo);
+  const poBaseAvailableKg = Math.max(0, poRemainingKg - poPendingScheduledKg);
+  const draftScheduledKg = multiRows.reduce(
+    (sum, r) => sum + Math.max(0, Number(r.estimatedTonnage || 0)),
+    0
+  );
+  const poLiveRemainingKg = Math.max(0, poBaseAvailableKg - draftScheduledKg);
+  const poBaseEstimatedRits = Math.floor(poBaseAvailableKg / STANDARD_RIT_KG);
+  const poLiveRemainingRits = Math.floor(poLiveRemainingKg / STANDARD_RIT_KG);
+  const maxSchedulableRits = Math.min(remainingQuota, poBaseEstimatedRits);
+
+  const isPoClosedByMinQuota =
+    Boolean(currentPo) && poRemainingKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
+  const isAllQuotaScheduled =
+    Boolean(currentPo) && !isPoClosedByMinQuota && poBaseAvailableKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
+  const isSchedulingBlocked = !hasSelectedPo || isQuotaFull || isPoClosedByMinQuota || isAllQuotaScheduled;
+  const poUnscheduledKg = poLiveRemainingKg;
 
   // Per-date aggregation (combining existing active schedules + current modal draft rows)
   const sameDayOverview = (() => {
@@ -1056,21 +1147,39 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     setAiAdvice(null);
     setAiAdviceError(null);
     setManualFeedback(null);
+    if (!newPoId) {
+      setMultiRows([]);
+      setIsManualPanelOpen(false);
+      setCreateError(null);
+      return;
+    }
+    const targetPo = purchaseOrders.find((p) => p.id === newPoId);
     const count = schedules.filter((s) => s.poId === newPoId).length;
-    const remaining = Math.max(0, MAX_SCHEDULES_PER_PO - count);
+    const remainingSlots = Math.max(0, MAX_SCHEDULES_PER_PO - count);
+    const targetBaseAvailKg = getPoBaseAvailableKg(targetPo);
+    const targetMaxRits = Math.min(remainingSlots, Math.floor(targetBaseAvailKg / STANDARD_RIT_KG));
 
     setManualConfig((prev) => ({
       ...prev,
       startRitNumber: String(count + 1),
       rowCount:
-        remaining > 0 && Number(prev.rowCount) > remaining
-          ? String(remaining)
+        targetMaxRits > 0 && Number(prev.rowCount) > targetMaxRits
+          ? String(targetMaxRits)
           : prev.rowCount,
     }));
 
+    if (targetPo && targetBaseAvailKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG) {
+      setMultiRows([]);
+      setIsManualPanelOpen(false);
+      setCreateError(getPoClosedRejectionMessage(targetPo));
+      return;
+    }
+
+    setCreateError(null);
+
     const nextRows =
-      multiRows.length > remaining && remaining > 0
-        ? multiRows.slice(0, remaining)
+      multiRows.length > targetMaxRits
+        ? multiRows.slice(0, targetMaxRits)
         : multiRows;
 
     setMultiRows(
@@ -1109,8 +1218,12 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Manual Generate / Replace entire draft schedule list with custom settings
   const handleManualGenerateList = () => {
-    if (remainingQuota <= 0 || isQuotaFull) {
-      setCreateError(`Kuota maksimal ${MAX_SCHEDULES_PER_PO} jadwal untuk PO ini sudah penuh.`);
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
+    if (maxSchedulableRits <= 0 || isQuotaFull) {
+      setCreateError(`Kuota ritase jadwal untuk PO ini sudah penuh.`);
       return;
     }
     const requestedCount = Math.floor(Number(manualConfig.rowCount) || 0);
@@ -1124,7 +1237,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
-    const finalCount = Math.min(requestedCount, remainingQuota);
+    const maxByTonnage = Math.floor(poBaseAvailableKg / tonnageNum);
+    const maxAllowed = Math.min(remainingQuota, maxByTonnage);
+    if (maxAllowed <= 0) {
+      setCreateError(
+        `Saldo sisa kuota (${poBaseAvailableKg.toLocaleString('id-ID')} Kg) tidak mencukupi untuk berat ${tonnageNum.toLocaleString('id-ID')} Kg per rit.`
+      );
+      return;
+    }
+
+    const finalCount = Math.min(requestedCount, maxAllowed);
     const truckNum = Math.max(1, Math.floor(Number(manualConfig.truckCount) || 1));
     const startRit = Math.max(1, Math.floor(Number(manualConfig.startRitNumber) || poScheduleCount + 1));
     const startDate = manualConfig.startDate || new Date().toISOString().slice(0, 10);
@@ -1141,8 +1263,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
     setMultiRows(generated);
     const cappedNote =
-      requestedCount > remainingQuota
-        ? ` (disesuaikan dengan sisa slot ${remainingQuota})`
+      requestedCount > maxAllowed
+        ? ` (disesuaikan dengan estimasi sisa ${maxAllowed} rit)`
         : '';
     setManualFeedback(
       `Daftar manual dibuat: ${finalCount} jadwal${cappedNote} · total ${(finalCount * tonnageNum).toLocaleString('id-ID')} Kg.`
@@ -1151,11 +1273,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Manual Append N rows to current draft schedule list
   const handleManualAppendRows = () => {
-    const availableToAdd = Math.max(0, remainingQuota - multiRows.length);
-    if (availableToAdd <= 0 || isQuotaFull) {
-      setCreateError(
-        `Tidak dapat menambah baris lagi. Sisa slot PO ini (${remainingQuota}) sudah terpakai semua di daftar.`
-      );
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
       return;
     }
     const requestedCount = Math.floor(Number(manualConfig.rowCount) || 0);
@@ -1166,6 +1285,15 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const tonnageNum = Number(manualConfig.tonnageKg);
     if (!tonnageNum || tonnageNum <= 0) {
       setCreateError('Estimasi berat muatan manual harus lebih dari 0 Kg.');
+      return;
+    }
+    const availableBySlots = Math.max(0, remainingQuota - multiRows.length);
+    const availableByQuota = Math.floor(poLiveRemainingKg / tonnageNum);
+    const availableToAdd = Math.min(availableBySlots, availableByQuota);
+    if (availableToAdd <= 0 || isQuotaFull) {
+      setCreateError(
+        `Tidak dapat menambah baris lagi. Sisa saldo kuota tinggal ${poLiveRemainingKg.toLocaleString('id-ID')} Kg (tidak cukup untuk ${tonnageNum.toLocaleString('id-ID')} Kg / rit).`
+      );
       return;
     }
 
@@ -1196,6 +1324,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Manual Bulk Update all existing rows in multiRows (only selected fields)
   const handleManualBulkUpdateRows = () => {
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
     if (multiRows.length === 0) {
       setCreateError('Belum ada baris jadwal di daftar untuk di-update.');
       return;
@@ -1213,6 +1345,12 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const tonnageNum = Number(manualConfig.tonnageKg);
     if (manualConfig.applyTonnage && (!tonnageNum || tonnageNum <= 0)) {
       setCreateError('Estimasi berat muatan manual harus lebih dari 0 Kg.');
+      return;
+    }
+    if (manualConfig.applyTonnage && multiRows.length * tonnageNum > poBaseAvailableKg) {
+      setCreateError(
+        `Total muatan (${(multiRows.length * tonnageNum).toLocaleString('id-ID')} Kg) melebihi saldo sisa kuota tersedia (${poBaseAvailableKg.toLocaleString('id-ID')} Kg).`
+      );
       return;
     }
 
@@ -1249,16 +1387,21 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Duplicate a single row right below it
   const handleDuplicateMultiRow = (rowId: string) => {
-    if (multiRows.length >= remainingQuota) {
-      setCreateError(
-        `Maksimal ${MAX_SCHEDULES_PER_PO} data per PO. Sisa slot yang tersedia untuk PO ini adalah ${remainingQuota} data.`
-      );
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
       return;
     }
     const idx = multiRows.findIndex((r) => r.id === rowId);
     if (idx === -1) return;
-    setCreateError(null);
     const source = multiRows[idx];
+    const sourceKg = Math.max(1, Number(source.estimatedTonnage || STANDARD_RIT_KG));
+    if (multiRows.length >= remainingQuota || poLiveRemainingKg < sourceKg) {
+      setCreateError(
+        `Tidak dapat menduplikat baris: Sisa saldo kuota tinggal ${poLiveRemainingKg.toLocaleString('id-ID')} Kg (kurang dari ${sourceKg.toLocaleString('id-ID')} Kg).`
+      );
+      return;
+    }
+    setCreateError(null);
     const cloned: MultiRowItem = {
       ...source,
       id: `row-dup-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -1271,8 +1414,18 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Add 1 row in multi mode
   const handleAddMultiRow = () => {
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
     if (multiRows.length >= remainingQuota) {
       setCreateError(`Maksimal ${MAX_SCHEDULES_PER_PO} data per PO. Sisa slot yang tersedia untuk PO ini adalah ${remainingQuota} data.`);
+      return;
+    }
+    if (poLiveRemainingKg < STANDARD_RIT_KG) {
+      setCreateError(
+        `Tidak dapat menambah ritase lagi: Saldo sisa kuota tinggal ${poLiveRemainingKg.toLocaleString('id-ID')} Kg (< 33.000 Kg / 1 Rit).`
+      );
       return;
     }
     setCreateError(null);
@@ -1287,7 +1440,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const newRow: MultiRowItem = {
       id: `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       etaDateTime: nextDateStr,
-      estimatedTonnage: 33000,
+      estimatedTonnage: STANDARD_RIT_KG,
       estimatedTruckCount: 1,
       remarks: `PENGIRIMAN BATUBARA RIT KE-${newRowIndex}`,
     };
@@ -1297,9 +1450,15 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Quick Generate N Rows
   const handleQuickGenerateRows = (countToAdd: number) => {
-    const maxCanAdd = Math.min(countToAdd, remainingQuota);
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
+    const maxCanAdd = Math.min(countToAdd, maxSchedulableRits);
     if (maxCanAdd <= 0) {
-      setCreateError(`Kuota ${MAX_SCHEDULES_PER_PO} data untuk PO ini sudah penuh.`);
+      setCreateError(
+        `Saldo sisa kuota (${poBaseAvailableKg.toLocaleString('id-ID')} Kg) tidak mencukupi untuk membuat jadwal @ 33.000 Kg.`
+      );
       return;
     }
     setCreateError(null);
@@ -1312,7 +1471,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       generated.push({
         id: `row-gen-${Date.now()}-${i}`,
         etaDateTime: todayDateStr,
-        estimatedTonnage: 33000,
+        estimatedTonnage: STANDARD_RIT_KG,
         estimatedTruckCount: 1,
         remarks: `PENGIRIMAN BATUBARA RIT KE-${rowNumber}`,
       });
@@ -1357,6 +1516,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Preset: 2 Rit Terpisah dalam 1 Hari (Sesi Pagi & Sesi Siang — Check-in Security terpisah per rit)
   const handleApplyTwoRitSplit = () => {
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
     if (remainingQuota < 2) {
       setCreateError(
         `Sisa slot jadwal PO ini tinggal ${remainingQuota}. Minimal dibutuhkan 2 slot untuk membuat 2 rit terpisah.`
@@ -1367,7 +1530,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const targetDate =
       (multiRows[0]?.etaDateTime || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
     const targetDailyKg =
-      poUnscheduledKg > 0 && poUnscheduledKg < 66000 ? poUnscheduledKg : 66000;
+      poBaseAvailableKg > 0 && poBaseAvailableKg < 66000 ? poBaseAvailableKg : 66000;
     const rit1Kg = Math.round(targetDailyKg / 2);
     const rit2Kg = Math.max(1, targetDailyKg - rit1Kg);
     const baseIdx = poScheduleCount;
@@ -1396,6 +1559,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       setAiAdviceError('Pilih Purchase Order aktif terlebih dahulu.');
       return;
     }
+    if (isPoClosedByMinQuota || isAllQuotaScheduled) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
     setIsLoadingAiAdvice(true);
     setAiAdviceError(null);
 
@@ -1413,12 +1580,12 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             supplierName: currentPo.supplierName,
             targetTonnage: currentPo.targetTonnage,
             receivedTonnage: currentPo.receivedTonnage,
-            remainingTonnage: poRemainingKg,
+            remainingTonnage: poBaseAvailableKg,
             destinationStockpile: currentPo.destinationStockpile,
             tolerancePercentage: currentPo.tolerancePercentage,
             calorieMin: currentPo.specs?.calorieMin,
             existingScheduleCount: poScheduleCount,
-            remainingSlotCount: remainingQuota,
+            remainingSlotCount: maxSchedulableRits,
           },
           draftRows: multiRows.map((r) => ({
             etaDateTime: r.etaDateTime,
@@ -1460,12 +1627,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const handleApplyAiSuggestedRows = () => {
     const suggested = aiAdvice?.usulPembagianBaris || [];
     if (suggested.length === 0) return;
-    if (remainingQuota <= 0) {
-      setCreateError(`Kuota ${MAX_SCHEDULES_PER_PO} jadwal untuk PO ini sudah penuh.`);
+    if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
+    if (remainingQuota <= 0 || maxSchedulableRits <= 0) {
+      setCreateError(`Kuota ritase jadwal untuk PO ini sudah penuh.`);
       return;
     }
     setCreateError(null);
-    const usable = suggested.slice(0, remainingQuota);
+    const usable = suggested.slice(0, maxSchedulableRits);
     setMultiRows(
       usable.map((item, idx) => ({
         id: `row-ai-${Date.now()}-${idx}`,
@@ -1473,7 +1644,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
           item.tanggalEta && /^\d{4}-\d{2}-\d{2}/.test(item.tanggalEta)
             ? item.tanggalEta.slice(0, 10)
             : new Date().toISOString().slice(0, 10),
-        estimatedTonnage: Math.max(1, Math.round(Number(item.beratKg) || 33000)),
+        estimatedTonnage: Math.max(1, Math.round(Number(item.beratKg) || STANDARD_RIT_KG)),
         estimatedTruckCount: Math.max(1, Math.round(Number(item.jumlahArmada) || 1)),
         remarks: (item.keterangan || `PENGIRIMAN BATUBARA RIT KE-${poScheduleCount + idx + 1}`).toUpperCase(),
       }))
@@ -1529,6 +1700,18 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
+    if (isPoClosedByMinQuota || isAllQuotaScheduled) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
+
+    if (Number(singleFormData.estimatedTonnage) > poBaseAvailableKg) {
+      setCreateError(
+        `Estimasi berat (${Number(singleFormData.estimatedTonnage).toLocaleString('id-ID')} Kg) melebihi saldo sisa kuota tersedia (${poBaseAvailableKg.toLocaleString('id-ID')} Kg).`
+      );
+      return;
+    }
+
     if (poScheduleCount >= MAX_SCHEDULES_PER_PO) {
       setCreateError(`Maksimal ${MAX_SCHEDULES_PER_PO} data jadwal kedatangan untuk PO ${currentPo.poNumber} telah tercapai.`);
       return;
@@ -1560,8 +1743,20 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
+    if (isPoClosedByMinQuota || isAllQuotaScheduled) {
+      setCreateError(getPoClosedRejectionMessage(currentPo));
+      return;
+    }
+
     if (multiRows.length === 0) {
       setCreateError('Tambahkan minimal 1 baris jadwal pengiriman.');
+      return;
+    }
+
+    if (draftScheduledKg > poBaseAvailableKg) {
+      setCreateError(
+        `Total muatan yang diinput (${draftScheduledKg.toLocaleString('id-ID')} Kg) melebihi saldo sisa kuota PO yang tersedia (${poBaseAvailableKg.toLocaleString('id-ID')} Kg / Est. ${poBaseEstimatedRits} Rit).`
+      );
       return;
     }
 
@@ -1614,18 +1809,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             <button
               type="button"
               onClick={() => {
-                const targetPoId = selectedPoId || activePos[0]?.id || purchaseOrders[0]?.id || '';
-                if (activePos.length > 0 && !selectedPoId) {
-                  setSelectedPoId(targetPoId);
-                }
-                const targetCount = schedules.filter((s) => s.poId === targetPoId).length;
+                // Wajib pilih PO dari data vendor terlebih dahulu sebelum input jadwal
+                setSelectedPoId('');
                 setCreateError(null);
+                setIsManualPanelOpen(false);
                 setAiAdvice(null);
                 setAiAdviceError(null);
                 setManualFeedback(null);
                 setManualConfig((prev) => ({
                   ...prev,
-                  startRitNumber: String(targetCount + 1),
+                  startRitNumber: '1',
                 }));
                 setMultiRows([]);
                 setIsModalOpen(true);
@@ -2666,59 +2859,186 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
           <form onSubmit={handleMultiSubmit} className="flex-1 flex flex-col min-h-0 overflow-hidden">
             {/* Scrollable Full-Width Workspace */}
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-4 space-y-4">
-              {/* PO Selector Field */}
-              <div className="space-y-2">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Pilih Purchase Order (PO) Aktif *
-                </label>
-                <select
-                  required
-                  value={selectedPoId}
-                  onChange={(e) => handlePoChange(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-medium"
-                >
-                  {activePos.length === 0 ? (
-                    <option value="">(Belum ada PO aktif — Silakan buat PO baru terlebih dahulu)</option>
-                  ) : (
-                    activePos.map((po) => {
-                      const count = schedules.filter((s) => s.poId === po.id).length;
-                      const isPoFull = count >= MAX_SCHEDULES_PER_PO;
-                      return (
-                        <option key={po.id} value={po.id}>
-                          [{count}/{MAX_SCHEDULES_PER_PO} Data{isPoFull ? ' - PENUH' : ''}] {po.poNumber} — {po.supplierName} (Sisa Kuota: {(po.targetTonnage - po.receivedTonnage).toLocaleString('id-ID')} Kg)
-                        </option>
-                      );
-                    })
-                  )}
-                </select>
+              {/* PO Selector Field — Langkah Utama (Distinct Primary Highlight Card) */}
+              <div className="space-y-3">
+                {(() => {
+                  const poSelectorState = !hasSelectedPo
+                    ? 'is-unselected'
+                    : isPoClosedByMinQuota || isAllQuotaScheduled || isQuotaFull
+                      ? 'is-blocked'
+                      : 'is-selected';
+                  return (
+                    <div className={`po-selector-primary-card ${poSelectorState} space-y-2.5`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="schedule-po-selector"
+                          className="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-2"
+                        >
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-black tracking-wide uppercase ${
+                              !hasSelectedPo
+                                ? 'po-step-badge-required'
+                                : poSelectorState === 'is-blocked'
+                                  ? 'po-step-badge-blocked'
+                                  : 'po-step-badge-selected'
+                            }`}
+                          >
+                            {!hasSelectedPo
+                              ? 'Langkah 1 · Wajib Dipilih'
+                              : poSelectorState === 'is-blocked'
+                                ? 'Langkah 1 · PO Terkunci'
+                                : 'Langkah 1 · PO Terpilih'}
+                          </span>
+                          <span>Pilih Purchase Order (PO) Aktif dari Vendor *</span>
+                        </label>
 
-                {/* Quota Progress Banner for Selected PO */}
+                        <span className="text-[11px] font-semibold text-slate-700">
+                          {!hasSelectedPo
+                            ? 'Hal utama: pilih PO vendor dulu sebelum input jadwal'
+                            : currentPo
+                              ? `Vendor: ${currentPo.supplierName}`
+                              : ''}
+                        </span>
+                      </div>
+
+                      <select
+                        id="schedule-po-selector"
+                        required
+                        value={selectedPoId}
+                        onChange={(e) => handlePoChange(e.target.value)}
+                        className={`po-selector-select ${poSelectorState} w-full rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-bold cursor-pointer`}
+                      >
+                        {activePos.length === 0 ? (
+                          <option value="">(Belum ada PO aktif — Silakan buat PO baru terlebih dahulu)</option>
+                        ) : (
+                          <>
+                            <option value="">
+                              -- WAJIB PILIH PURCHASE ORDER (PO) &amp; VENDOR TERLEBIH DAHULU --
+                            </option>
+                            {activePos.map((po) => {
+                              const count = schedules.filter((s) => s.poId === po.id).length;
+                              const isPoFull = count >= MAX_SCHEDULES_PER_PO;
+                              const actualRemKg = getPoRemainingQuotaKg(po);
+                              const baseAvailKg = getPoBaseAvailableKg(po);
+                              const isSelectedOption = po.id === selectedPoId;
+                              const liveRemKg = isSelectedOption
+                                ? Math.max(0, baseAvailKg - draftScheduledKg)
+                                : baseAvailKg;
+                              const baseEstRits = Math.floor(baseAvailKg / STANDARD_RIT_KG);
+                              const liveEstRits = Math.floor(liveRemKg / STANDARD_RIT_KG);
+                              const isPoClosedMin = actualRemKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
+                              const isPoAllScheduled = !isPoClosedMin && baseAvailKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
+                              const statusTag = isPoFull
+                                ? `${count}/${MAX_SCHEDULES_PER_PO} Data - PENUH`
+                                : isPoClosedMin
+                                  ? 'PO CLOSE (< 33 T)'
+                                  : isPoAllScheduled
+                                    ? 'Est. 0 Rit - Terjadwal Penuh'
+                                    : isSelectedOption && multiRows.length > 0
+                                      ? `Est. ${liveEstRits} Rit · Input ${multiRows.length}/${baseEstRits} Rit`
+                                      : `Est. ${liveEstRits} Rit @ 33 T`;
+                              const shownRemKg = isPoClosedMin ? actualRemKg : liveRemKg;
+                              return (
+                                <option key={po.id} value={po.id}>
+                                  [{statusTag}] {po.poNumber} — {po.supplierName} (Sisa Kuota: {shownRemKg.toLocaleString('id-ID')} Kg)
+                                </option>
+                              );
+                            })}
+                          </>
+                        )}
+                      </select>
+
+                      {!hasSelectedPo && activePos.length > 0 && (
+                        <p className="text-[11px] font-semibold text-amber-900 flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                          <span>
+                            Silakan pilih Purchase Order (PO) vendor pada kolom di atas untuk membuka estimasi ritase dan mulai mengisi jadwal pengiriman.
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Quota Progress Banner for Selected PO (Estimasi Ritase Kirim @ 33.000 Kg) */}
+                {hasSelectedPo && (
                 <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs space-y-2">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="text-slate-300 font-semibold flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5 text-amber-400" />
-                      Status Kuota Jadwal PO Ini:
+                      Status Estimasi Ritase Kirim PO Ini (@ 33.000 Kg/Rit):
                     </span>
-                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                      isQuotaFull 
-                        ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30' 
-                        : remainingQuota <= 10
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    }`}>
-                      {poScheduleCount} / {MAX_SCHEDULES_PER_PO} Terdaftar ({isQuotaFull ? 'KUOTA PENUH' : `Sisa ${remainingQuota} slot`})
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isPoClosedByMinQuota && (
+                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                          PO CLOSE · Sisa &lt; 33 Ton
+                        </span>
+                      )}
+                      <span className={`px-2 py-0.5 rounded text-[11px] font-bold font-mono-num ${
+                        isSchedulingBlocked
+                          ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                          : poLiveRemainingRits <= 2
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                      }`}>
+                        {isPoClosedByMinQuota
+                          ? '0 Rit Tersisa (DITUTUP / CLOSE)'
+                          : isAllQuotaScheduled
+                            ? `0 Rit Tersisa · Semua Kuota Sudah Terjadwal (${poBaseAvailableKg.toLocaleString('id-ID')} Kg)`
+                            : isQuotaFull
+                              ? `${poScheduleCount}/${MAX_SCHEDULES_PER_PO} KUOTA SLOT PENUH`
+                              : `Est. ${poLiveRemainingRits} Rit Tersisa · Input ${multiRows.length}/${maxSchedulableRits} Rit`}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Visual Progress Bar */}
+                  {/* Visual Progress Bar (Progress Input Ritase terhadap Saldo Sisa Kuota Tersedia) */}
                   <div className="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden flex border border-slate-800 p-0.5">
                     <div 
                       className={`h-full rounded-full transition-all duration-300 ${
-                        isQuotaFull ? 'bg-rose-500' : poScheduleCount > MAX_SCHEDULES_PER_PO * 0.8 ? 'bg-amber-500' : 'bg-emerald-500'
+                        isSchedulingBlocked || poLiveRemainingKg < STANDARD_RIT_KG
+                          ? 'bg-rose-500'
+                          : poLiveRemainingRits <= 2
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
                       }`}
-                      style={{ width: `${Math.min(100, (poScheduleCount / MAX_SCHEDULES_PER_PO) * 100)}%` }}
+                      style={{
+                        width: `${
+                          isSchedulingBlocked
+                            ? 100
+                            : poBaseAvailableKg > 0
+                              ? Math.min(100, (draftScheduledKg / poBaseAvailableKg) * 100)
+                              : 0
+                        }%`,
+                      }}
                     />
                   </div>
+
+                  {currentPo && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-400 font-mono-num pt-0.5">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                        <span>
+                          Sisa PO Aktual: <strong className="text-slate-200">{poRemainingKg.toLocaleString('id-ID')} Kg</strong>
+                        </span>
+                        {poPendingScheduledKg > 0 && (
+                          <span>
+                            · Jadwal Aktif: <strong className="text-amber-300">-{poPendingScheduledKg.toLocaleString('id-ID')} Kg ({poPendingScheduledCount} Rit)</strong>
+                          </span>
+                        )}
+                        {draftScheduledKg > 0 && (
+                          <span>
+                            · Draf Input: <strong className="text-sky-300">-{draftScheduledKg.toLocaleString('id-ID')} Kg ({multiRows.length} Rit)</strong>
+                          </span>
+                        )}
+                      </div>
+                      <span>
+                        Saldo Sisa Kuota:{' '}
+                        <strong className={poLiveRemainingKg < STANDARD_RIT_KG ? 'text-rose-400' : 'text-emerald-300'}>
+                          {poLiveRemainingKg.toLocaleString('id-ID')} Kg (Est. {poLiveRemainingRits} Rit)
+                        </strong>
+                      </span>
+                    </div>
+                  )}
 
                   {isQuotaFull && (
                     <p className="text-[11px] text-rose-400 font-medium flex items-center gap-1 mt-1">
@@ -2727,6 +3047,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     </p>
                   )}
                 </div>
+                )}
               </div>
               {createError && (
                 <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-900 flex items-center gap-2">
@@ -2737,14 +3058,21 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                 {/* Multi Entry Action Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                   <span className="text-xs font-bold text-slate-800">
-                    Daftar Jadwal Pengiriman ({multiRows.length} data):
+                    Daftar Jadwal Pengiriman ({multiRows.length} Rit · {draftScheduledKg.toLocaleString('id-ID')} Kg):
                   </span>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setIsManualPanelOpen((prev) => !prev)}
-                      className={`px-2.5 py-1 text-xs font-bold rounded border transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer ${
+                      onClick={() => {
+                        if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
+                          setCreateError(getPoClosedRejectionMessage(currentPo));
+                          return;
+                        }
+                        setIsManualPanelOpen((prev) => !prev);
+                      }}
+                      disabled={isSchedulingBlocked}
+                      className={`px-2.5 py-1 text-xs font-bold rounded border transition-colors flex items-center gap-1.5 shadow-xs disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer ${
                         isManualPanelOpen
                           ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
                           : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300'
@@ -2757,8 +3085,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     <button
                       type="button"
                       onClick={() => handleAddMultiRow()}
-                      disabled={multiRows.length >= remainingQuota || isQuotaFull}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 text-xs font-semibold rounded border border-slate-300 transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
+                      disabled={poLiveRemainingKg < STANDARD_RIT_KG || multiRows.length >= remainingQuota || isSchedulingBlocked}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-slate-800 text-xs font-semibold rounded border border-slate-300 transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5 text-amber-600" />
                       <span>Tambah 1 Baris</span>
@@ -2767,28 +3095,28 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     <button
                       type="button"
                       onClick={() => handleQuickGenerateRows(5)}
-                      disabled={remainingQuota < 5 || isQuotaFull}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-700 text-xs font-medium rounded border border-slate-300 transition-colors shadow-xs cursor-pointer"
+                      disabled={maxSchedulableRits < 5 || isSchedulingBlocked}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-medium rounded border border-slate-300 transition-colors shadow-xs cursor-pointer"
                     >
-                      + Isi 5 Jadwal
+                      + Isi 5 Rit
                     </button>
 
                     <button
                       type="button"
                       onClick={() => handleQuickGenerateRows(10)}
-                      disabled={remainingQuota < 10 || isQuotaFull}
-                      className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-700 text-xs font-medium rounded border border-slate-300 transition-colors shadow-xs cursor-pointer"
+                      disabled={maxSchedulableRits < 10 || isSchedulingBlocked}
+                      className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-medium rounded border border-slate-300 transition-colors shadow-xs cursor-pointer"
                     >
-                      + Isi 10 Jadwal
+                      + Isi 10 Rit
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => handleQuickGenerateRows(remainingQuota)}
-                      disabled={remainingQuota <= 0 || isQuotaFull}
-                      className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold rounded border border-amber-300 transition-colors shadow-xs cursor-pointer"
+                      onClick={() => handleQuickGenerateRows(maxSchedulableRits)}
+                      disabled={maxSchedulableRits <= 0 || isSchedulingBlocked}
+                      className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed text-amber-900 text-xs font-semibold rounded border border-amber-300 transition-colors shadow-xs cursor-pointer"
                     >
-                      Isi Sisa Slot ({remainingQuota} Jadwal)
+                      Isi Sisa Rit ({maxSchedulableRits} Rit)
                     </button>
                   </div>
                 </div>
@@ -2820,12 +3148,12 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          Jumlah Jadwal (Maks {remainingQuota})
+                          Jumlah Rit (Maks {maxSchedulableRits} Rit)
                         </label>
                         <input
                           type="number"
                           min={1}
-                          max={Math.max(1, remainingQuota)}
+                          max={Math.max(1, maxSchedulableRits)}
                           value={manualConfig.rowCount}
                           onChange={(e) =>
                             setManualConfig((prev) => ({ ...prev, rowCount: e.target.value }))
@@ -3021,7 +3349,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       <button
                         type="button"
                         onClick={handleManualBulkUpdateRows}
-                        disabled={multiRows.length === 0 || isQuotaFull}
+                        disabled={multiRows.length === 0 || isSchedulingBlocked}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
@@ -3031,19 +3359,23 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       <button
                         type="button"
                         onClick={handleManualGenerateList}
-                        disabled={remainingQuota <= 0 || isQuotaFull}
+                        disabled={maxSchedulableRits <= 0 || isSchedulingBlocked}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 border border-emerald-300 text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5 text-emerald-700" />
                         <span>
-                          Buat / Ganti Daftar ({Math.min(Math.max(1, Math.floor(Number(manualConfig.rowCount) || 1)), Math.max(1, remainingQuota))} Jadwal)
+                          Buat / Ganti Daftar ({Math.min(Math.max(1, Math.floor(Number(manualConfig.rowCount) || 1)), Math.max(1, maxSchedulableRits))} Rit)
                         </span>
                       </button>
 
                       <button
                         type="button"
                         onClick={handleManualAppendRows}
-                        disabled={multiRows.length >= remainingQuota || isQuotaFull}
+                        disabled={
+                          poLiveRemainingKg < Math.max(1, Number(manualConfig.tonnageKg || STANDARD_RIT_KG)) ||
+                          multiRows.length >= remainingQuota ||
+                          isSchedulingBlocked
+                        }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors shadow-xs cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5 text-amber-600" />
@@ -3073,13 +3405,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                             Rekomendasi Pengiriman 2 Rit / 2 Armada per Hari &amp; Saran AI
                           </div>
                           <div className="text-[11px] text-slate-600">
-                            Sisa belum terjadwal:{' '}
+                            Saldo sisa kuota belum terjadwal:{' '}
                             <strong className="font-mono-num text-slate-900">
                               {poUnscheduledKg.toLocaleString('id-ID')} Kg
                             </strong>{' '}
                             (estimasi{' '}
                             <strong className="font-mono-num text-amber-800">
-                              ~{Math.max(1, Math.ceil(poUnscheduledKg / 33000))} rit
+                              {poLiveRemainingRits} rit
                             </strong>{' '}
                             @ 33 Ton)
                           </div>
@@ -3089,8 +3421,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       <button
                         type="button"
                         onClick={handleRequestAiAdvice}
-                        disabled={isLoadingAiAdvice}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                        disabled={isLoadingAiAdvice || isSchedulingBlocked}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
                       >
                         {isLoadingAiAdvice ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
@@ -3106,8 +3438,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       <button
                         type="button"
                         onClick={handleApplyTwoRitSplit}
-                        disabled={remainingQuota < 2 || isQuotaFull}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-sky-100 disabled:opacity-50 text-sky-900 border border-sky-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                        disabled={remainingQuota < 2 || isSchedulingBlocked}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-sky-100 disabled:opacity-50 disabled:cursor-not-allowed text-sky-900 border border-sky-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                         title="Buat 2 baris terpisah di hari yang sama (Pagi & Siang) agar bisa Check-In Security per truk"
                       >
                         <Plus className="w-3.5 h-3.5 text-sky-700" />
@@ -3135,10 +3467,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                             <button
                               type="button"
                               onClick={handleApplyAiSuggestedRows}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                              disabled={maxSchedulableRits <= 0 || isSchedulingBlocked}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[11px] font-bold transition-colors cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" />
-                              <span>Terapkan Usulan Baris AI ({Math.min(aiAdvice.usulPembagianBaris.length, remainingQuota)} data)</span>
+                              <span>Terapkan Usulan Baris AI ({Math.min(aiAdvice.usulPembagianBaris.length, Math.max(1, maxSchedulableRits))} Rit)</span>
                             </button>
                           )}
                         </div>
@@ -3187,14 +3520,18 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                               <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-900 border border-amber-300 flex items-center justify-center text-[11px] font-bold">
                                 {idx + 1}
                               </span>
-                              Data Jadwal #{idx + 1} (Jadwal ke-{rowSlotNumber} dari {MAX_SCHEDULES_PER_PO})
+                              Data Jadwal #{idx + 1} (Rit ke-{idx + 1} dari Est. {maxSchedulableRits} Rit · Jadwal #{rowSlotNumber})
                             </span>
 
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => handleDuplicateMultiRow(row.id)}
-                                disabled={multiRows.length >= remainingQuota || isQuotaFull}
+                                disabled={
+                                  multiRows.length >= remainingQuota ||
+                                  poLiveRemainingKg < Math.max(1, Number(row.estimatedTonnage || STANDARD_RIT_KG)) ||
+                                  isSchedulingBlocked
+                                }
                                 className="p-1.5 text-slate-500 hover:text-sky-700 hover:bg-sky-50 rounded disabled:opacity-30 transition-colors cursor-pointer"
                                 title="Duplikat baris jadwal ini"
                               >
@@ -3300,16 +3637,23 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
               <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs">
                 <div>
                   <span className="text-slate-600">Total Jadwal Baru: </span>
-                  <strong className="text-slate-900 font-mono-num font-bold">{multiRows.length} Data</strong>
+                  <strong className="text-slate-900 font-mono-num font-bold">{multiRows.length} Rit</strong>
                   <span className="text-slate-500 text-[11px] ml-2">
-                    (Total setelah simpan: <strong className="text-amber-800 font-mono-num font-bold">{poScheduleCount + multiRows.length}/{MAX_SCHEDULES_PER_PO}</strong>)
+                    (Estimasi tersedia: <strong className="text-amber-800 font-mono-num font-bold">{multiRows.length}/{maxSchedulableRits} Rit</strong>)
                   </span>
                 </div>
 
                 <div>
                   <span className="text-slate-600">Total Muatan: </span>
                   <strong className="text-emerald-800 font-mono-num font-bold">
-                    {multiRows.reduce((sum, r) => sum + Number(r.estimatedTonnage || 0), 0).toLocaleString('id-ID')} Kg
+                    {draftScheduledKg.toLocaleString('id-ID')} Kg
+                  </strong>
+                </div>
+
+                <div>
+                  <span className="text-slate-600">Saldo Sisa Kuota: </span>
+                  <strong className={`font-mono-num font-bold ${poLiveRemainingKg < STANDARD_RIT_KG ? 'text-rose-700' : 'text-sky-800'}`}>
+                    {poLiveRemainingKg.toLocaleString('id-ID')} Kg (Est. {poLiveRemainingRits} Rit)
                   </strong>
                 </div>
               </div>
@@ -3324,15 +3668,42 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isQuotaFull || multiRows.length === 0 || poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO}
+                  disabled={
+                    isSchedulingBlocked ||
+                    multiRows.length === 0 ||
+                    draftScheduledKg > poBaseAvailableKg ||
+                    poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO
+                  }
                   className={`px-5 py-2 font-bold text-xs rounded-lg transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer ${
-                    isQuotaFull || multiRows.length === 0 || poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO
+                    isSchedulingBlocked ||
+                    multiRows.length === 0 ||
+                    draftScheduledKg > poBaseAvailableKg ||
+                    poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO
                       ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
                       : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
                   }`}
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>Simpan {multiRows.length} Jadwal Pengiriman</span>
+                  {!hasSelectedPo ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 text-amber-600" />
+                      <span>Pilih PO Vendor Terlebih Dahulu</span>
+                    </>
+                  ) : isPoClosedByMinQuota ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 text-rose-500" />
+                      <span>PO Close (&lt; 33 Ton) — Tidak Dapat Ditambahkan</span>
+                    </>
+                  ) : isAllQuotaScheduled ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 text-rose-500" />
+                      <span>Semua Kuota Sudah Terjadwal (&lt; 33 Ton)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4" />
+                      <span>Simpan {multiRows.length} Jadwal Pengiriman</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>

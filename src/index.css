@@ -460,6 +460,82 @@ textarea::placeholder {
   color: #64748b !important;
 }
 
+/* Primary Step 1: Prominent Distinct-Color PO & Vendor Selector in Schedule Modal */
+.po-selector-primary-card {
+  border-radius: 0.75rem;
+  padding: 0.875rem 1rem;
+  transition: all 0.2s ease;
+}
+
+.po-selector-primary-card.is-unselected {
+  background: linear-gradient(135deg, #fff7ed 0%, #fef3c7 58%, #fde68a 100%) !important;
+  border: 2px solid #d97706 !important;
+  border-left: 6px solid #b45309 !important;
+  box-shadow: 0 6px 18px -6px rgba(217, 119, 6, 0.28), 0 2px 6px -2px rgba(180, 83, 9, 0.14) !important;
+}
+
+.po-selector-primary-card.is-selected {
+  background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 58%, #e0f2fe 100%) !important;
+  border: 2px solid #2563eb !important;
+  border-left: 6px solid #1d4ed8 !important;
+  box-shadow: 0 6px 18px -6px rgba(37, 99, 235, 0.22), 0 2px 6px -2px rgba(29, 78, 216, 0.12) !important;
+}
+
+.po-selector-primary-card.is-blocked {
+  background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 58%, #fecdd3 100%) !important;
+  border: 2px solid #e11d48 !important;
+  border-left: 6px solid #be123c !important;
+  box-shadow: 0 6px 18px -6px rgba(225, 29, 72, 0.22), 0 2px 6px -2px rgba(190, 18, 60, 0.12) !important;
+}
+
+select.po-selector-select {
+  font-weight: 700 !important;
+  box-shadow: 0 2px 6px -1px rgba(15, 23, 42, 0.08) !important;
+}
+
+select.po-selector-select.is-unselected {
+  background-color: #ffffff !important;
+  border: 2px solid #d97706 !important;
+  color: #92400e !important;
+}
+
+select.po-selector-select.is-unselected:focus {
+  border-color: #b45309 !important;
+  outline: 3px solid rgba(217, 119, 6, 0.28) !important;
+}
+
+select.po-selector-select.is-selected {
+  background-color: #ffffff !important;
+  border: 2px solid #2563eb !important;
+  color: #0f172a !important;
+}
+
+select.po-selector-select.is-selected:focus {
+  border-color: #1d4ed8 !important;
+  outline: 3px solid rgba(37, 99, 235, 0.25) !important;
+}
+
+select.po-selector-select.is-blocked {
+  background-color: #fff5f5 !important;
+  border: 2px solid #e11d48 !important;
+  color: #991b1b !important;
+}
+
+.po-step-badge-required {
+  background-color: #b45309 !important;
+  color: #ffffff !important;
+}
+
+.po-step-badge-selected {
+  background-color: #1d4ed8 !important;
+  color: #ffffff !important;
+}
+
+.po-step-badge-blocked {
+  background-color: #be123c !important;
+  color: #ffffff !important;
+}
+
 /* Neutral Buttons */
 button.bg-slate-800,
 button.bg-slate-900,

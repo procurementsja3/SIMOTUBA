@@ -345,10 +345,45 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   const endIndex = Math.min(startIndex + PO_PAGE_SIZE, sortedPos.length);
   const paginatedPos = sortedPos.slice(startIndex, endIndex);
 
-  // Aggregated KPIs
+  // Aggregated KPIs (Sisa Kuota Pengiriman disamakan dengan Sisa Outstanding PO di Dashboard: minimal 33.000 Kg / 33 Ton)
+  const MIN_OUTSTANDING_PO_KG = 33000;
+  const getPoActualNettoKg = (po: PurchaseOrder): number => {
+    const normPoNum = (po.poNumber || '').trim().toLowerCase();
+    let matchedCount = 0;
+    let totalNetto = 0;
+    transactions.forEach((tx) => {
+      if (tx.status === 'REJECTED') return;
+      const samePo =
+        (po.id && tx.poId === po.id) ||
+        (Boolean(normPoNum) && (tx.poNumber || '').trim().toLowerCase() === normPoNum);
+      if (!samePo) return;
+      const netto =
+        typeof tx.nettoWeight === 'number' && tx.nettoWeight > 0
+          ? tx.nettoWeight
+          : tx.grossWeight && tx.tareWeight && tx.grossWeight > tx.tareWeight
+            ? tx.grossWeight - tx.tareWeight
+            : (tx.nettoTons || 0) * 1000;
+      if (netto > 0) {
+        matchedCount += 1;
+        totalNetto += netto;
+      }
+    });
+    return matchedCount > 0 ? totalNetto : Math.max(0, Number(po.receivedTonnage || 0));
+  };
+
   const totalQtyTon = filteredPos.reduce((acc, p) => acc + (p.targetTonnage || 0), 0);
   const totalReceivedTon = filteredPos.reduce((acc, p) => acc + (p.receivedTonnage || 0), 0);
-  const totalRemainingTon = Math.max(0, totalQtyTon - totalReceivedTon);
+  const poRemainingEntries = filteredPos.map((p) => ({
+    po: p,
+    remainingKg: Number(p.targetTonnage || 0) - getPoActualNettoKg(p),
+  }));
+  const totalRemainingTon = poRemainingEntries.reduce(
+    (acc, item) => acc + (item.remainingKg >= MIN_OUTSTANDING_PO_KG ? item.remainingKg : 0),
+    0
+  );
+  const excludedSmallRemainingPoCount = poRemainingEntries.filter(
+    (item) => item.remainingKg > 0 && item.remainingKg < MIN_OUTSTANDING_PO_KG
+  ).length;
   const avgPct = totalQtyTon > 0 ? (totalReceivedTon / totalQtyTon) * 100 : 0;
 
   // Batch tonage in modal preview
@@ -514,7 +549,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
               className="flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-lg transition-colors whitespace-nowrap shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>Buat PO Baru (Hingga 5 Supplier)</span>
+              <span>Buat PO Baru</span>
             </button>
           ) : (
             <span className="px-3 py-1.5 bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg">
@@ -606,7 +641,10 @@ export const PoManagement: React.FC<PoManagementProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div
+          className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs"
+          title="Disamakan dengan Dashboard: hanya menjumlahkan sisa PO minimal 33.000 Kg (33 Ton / 1 Rit)"
+        >
           <span className="text-[11px] text-slate-600 block mb-1 font-medium">Sisa Kuota Pengiriman</span>
           <div className="flex items-baseline justify-between">
             <span className="text-xl sm:text-2xl font-bold text-sky-800 font-mono-num">
@@ -614,6 +652,11 @@ export const PoManagement: React.FC<PoManagementProps> = ({
             </span>
             <span className="text-[11px] text-slate-600 font-medium">Kg Sisa</span>
           </div>
+          {excludedSmallRemainingPoCount > 0 && (
+            <span className="block text-[10px] font-medium text-slate-500 mt-1.5 pt-1 border-t border-slate-100">
+              {excludedSmallRemainingPoCount} PO sisa &lt;33.000 Kg tidak dihitung
+            </span>
+          )}
         </div>
       </div>
 
@@ -831,7 +874,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                 onClick={handleOpenModal}
                 className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-lg transition-colors shadow-xs"
               >
-                + Buat PO Baru (Hingga 5 Supplier)
+                + Buat PO Baru
               </button>
             )}
           </div>
