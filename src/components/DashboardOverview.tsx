@@ -104,7 +104,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [tolerancePage, setTolerancePage] = useState<number>(1);
   const [expandedPoToleranceId, setExpandedPoToleranceId] = useState<string | null>(null);
   const [isAnomalyListExpanded, setIsAnomalyListExpanded] = useState<boolean>(true);
-  const TOLERANCE_PAGE_SIZE = 10;
+  const TOLERANCE_PAGE_SIZE = 5;
+  const MIN_OUTSTANDING_PO_KG = 33000; // Minimal 33.000 Kg (33 Ton / 1 Rit) untuk dihitung ke Sisa Outstanding PO
 
   const [kpiScope, setKpiScope] = useState<'TODAY' | 'ALL'>('ALL');
   const [isActivePoDetailOpen, setIsActivePoDetailOpen] = useState<boolean>(false);
@@ -302,7 +303,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
   const remainingActivePoTons = useMemo(() => {
     const totalRemainingKg = activePoOverview.summaries.reduce(
-      (acc, item) => acc + Math.max(0, item.remainingKg),
+      (acc, item) => acc + (item.remainingKg >= MIN_OUTSTANDING_PO_KG ? item.remainingKg : 0),
       0
     );
     return Number((totalRemainingKg / 1000).toFixed(2));
@@ -563,6 +564,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         };
       })
       .sort((a, b) => {
+        // Urutkan 5 data teratas berdasarkan aktivitas/tanggal PO terbaru terlebih dahulu
+        const timeA = new Date(a.lastDeliveryIso || a.po.createdAt || a.po.contractDate || 0).getTime();
+        const timeB = new Date(b.lastDeliveryIso || b.po.createdAt || b.po.contractDate || 0).getTime();
+        if (timeB !== timeA) {
+          return timeB - timeA;
+        }
         const priority: Record<'OVER_5' | 'UNDER_5' | 'WITHIN_5', number> = {
           OVER_5: 0,
           UNDER_5: 1,
@@ -571,9 +578,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         if (priority[a.toleranceBand] !== priority[b.toleranceBand]) {
           return priority[a.toleranceBand] - priority[b.toleranceBand];
         }
-        const timeA = new Date(a.lastDeliveryIso || a.po.createdAt || a.po.contractDate || 0).getTime();
-        const timeB = new Date(b.lastDeliveryIso || b.po.createdAt || b.po.contractDate || 0).getTime();
-        return timeB - timeA;
+        return (b.po.poNumber || '').localeCompare(a.po.poNumber || '', 'id');
       });
   }, [purchaseOrders, transactions, schedules]);
 
@@ -623,10 +628,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const poToleranceStats = useMemo(() => {
     const totalTargetKg = poOutstandingToleranceList.reduce((sum, i) => sum + i.targetQtyKg, 0);
     const totalActualNettoKg = poOutstandingToleranceList.reduce((sum, i) => sum + i.actualNettoKg, 0);
+    // Hanya sisa PO >= 33.000 Kg (33 Ton / 1 Rit) yang dihitung ke total Sisa Outstanding PO Dashboard
     const totalOutstandingKg = poOutstandingToleranceList.reduce(
-      (sum, i) => sum + Math.max(0, i.remainingKg),
+      (sum, i) => sum + (i.remainingKg >= MIN_OUTSTANDING_PO_KG ? i.remainingKg : 0),
       0
     );
+    const excludedSmallRemainingCount = poOutstandingToleranceList.filter(
+      (i) => i.remainingKg > 0 && i.remainingKg < MIN_OUTSTANDING_PO_KG
+    ).length;
     const under5Count = poOutstandingToleranceList.filter((i) => i.toleranceBand === 'UNDER_5').length;
     const within5Count = poOutstandingToleranceList.filter((i) => i.toleranceBand === 'WITHIN_5').length;
     const over5Count = poOutstandingToleranceList.filter((i) => i.toleranceBand === 'OVER_5').length;
@@ -635,6 +644,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       totalTargetKg,
       totalActualNettoKg,
       totalOutstandingKg,
+      excludedSmallRemainingCount,
       under5Count,
       within5Count,
       over5Count,
@@ -2271,7 +2281,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
 
               {/* KPI 3: Sisa Outstanding PO */}
-              <div className="po-coffee-kpi-caramel px-4 py-3 rounded-xl border shadow-2xs flex flex-col justify-between">
+              <div
+                className="po-coffee-kpi-caramel px-4 py-3 rounded-xl border shadow-2xs flex flex-col justify-between"
+                title="Hanya menjumlahkan sisa PO dengan nominal minimal 33.000 Kg (33 Ton / 1 Rit)"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#73411d]">
                     Sisa Outstanding PO
@@ -2296,6 +2309,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </span>
                   <span className="text-[10px] text-[#7d4e29]">(@33.000 Kg)</span>
                 </div>
+                {poToleranceStats.excludedSmallRemainingCount > 0 && (
+                  <div className="text-[10px] font-medium text-[#7d4e29] mt-1">
+                    {poToleranceStats.excludedSmallRemainingCount} PO sisa &lt;33.000 Kg tidak dihitung
+                  </div>
+                )}
               </div>
 
               {/* KPI 4: Status Toleransi PO (±5%) */}
@@ -2513,19 +2531,28 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                   })}{' '}
                                   Ton kurang)
                                 </div>
-                                <div
-                                  className="mt-1.5 pt-1 border-t border-amber-200/70 text-[10.5px] font-extrabold text-sky-900"
-                                  title={`Estimasi sisa rit = ${remainingKg.toLocaleString('id-ID')} Kg ÷ 33.000 Kg/Rit = ${(remainingKg / 33000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Rit`}
-                                >
-                                  <span>Est. {Math.ceil(remainingKg / 33000)} Rit</span>{' '}
-                                  <span className="font-semibold text-sky-700">
-                                    ({(remainingKg / 33000).toLocaleString('id-ID', {
-                                      minimumFractionDigits: 2,
-                                      maximumFractionDigits: 2,
-                                    })}{' '}
-                                    · @33.000 Kg)
-                                  </span>
-                                </div>
+                                {remainingKg >= MIN_OUTSTANDING_PO_KG ? (
+                                  <div
+                                    className="mt-1.5 pt-1 border-t border-amber-200/70 text-[10.5px] font-extrabold text-sky-900"
+                                    title={`Estimasi sisa rit = ${remainingKg.toLocaleString('id-ID')} Kg ÷ 33.000 Kg/Rit = ${(remainingKg / 33000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Rit`}
+                                  >
+                                    <span>Est. {Math.ceil(remainingKg / 33000)} Rit</span>{' '}
+                                    <span className="font-semibold text-sky-700">
+                                      ({(remainingKg / 33000).toLocaleString('id-ID', {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })}{' '}
+                                      · @33.000 Kg)
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div
+                                    className="mt-1.5 pt-1 border-t border-amber-200/70 text-[10px] font-bold text-slate-600 font-sans"
+                                    title={`Sisa ${remainingKg.toLocaleString('id-ID')} Kg kurang dari batas 1 rit (33.000 Kg / 33 Ton), sehingga tidak dimasukkan ke total Sisa Outstanding PO Dashboard`}
+                                  >
+                                    Tidak masuk Sisa Outstanding (&lt; 33 T)
+                                  </div>
+                                )}
                               </div>
                             ) : remainingKg < 0 ? (
                               <div
@@ -2796,7 +2823,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
         </div>
 
-        {/* Pagination Kontrol (Maksimal 10 Data PO per Halaman) */}
+        {/* Pagination Kontrol (Maksimal 5 Data PO Terbaru per Halaman) */}
         {filteredPoToleranceList.length > 0 && (
           <div className="po-coffee-footer flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3 text-xs">
             <div className="text-[#5c3b22] font-mono-num">
@@ -2812,7 +2839,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <span className="font-bold text-[#7c441c]">{safeTolerancePage}</span> /{' '}
               <span className="font-bold text-[#3b2110]">{toleranceTotalPages}</span>{' '}
               <span className="text-[11px] text-[#755033]">
-                (Maks. {TOLERANCE_PAGE_SIZE} data/halaman)
+                (Maks. {TOLERANCE_PAGE_SIZE} data terbaru/halaman)
               </span>
             </div>
 
@@ -2857,11 +2884,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         onClick={() => setTolerancePage(entry)}
                         className={`min-w-[30px] px-2 py-1.5 rounded-lg border font-mono-num font-bold transition-colors cursor-pointer ${
                           entry === safeTolerancePage
-                            ? 'bg-[#7c4821] text-white border-[#6b3c19] shadow-2xs'
+                            ? 'bg-[#7c4821] border-[#6b3c19] shadow-2xs'
                             : 'bg-[#fffcf8] text-[#4a2b16] border-[#caa47e] hover:bg-[#f6e8d8]'
                         }`}
                       >
-                        {entry}
+                        <span className={entry === safeTolerancePage ? 'text-white!' : ''}>
+                          {entry}
+                        </span>
                       </button>
                     )
                   )}
