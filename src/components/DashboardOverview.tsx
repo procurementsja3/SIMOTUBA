@@ -1612,7 +1612,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono-num text-xs text-slate-900 focus:outline-none focus:border-amber-500"
                 />
                 <span className="text-[10px] text-slate-500 block mt-0.5">
-                  Isi 0 untuk hitung otomatis dari data Pengeluaran
+                  Isi 0 untuk otomatis (data harian aktual, atau standar 31 Ton/Hr jika belum ada)
                 </span>
               </div>
             </div>
@@ -1717,6 +1717,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 <span>
                   Dari <strong className="font-mono-num text-slate-900">{stockEndurance.activeUsageDaysCount}</strong> hari aktif
                   {stockEndurance.windowFallbackUsed ? ' (semua data)' : ''}
+                </span>
+              ) : stockEndurance.usageSource === 'STANDARD' ? (
+                <span className="text-sky-800 font-semibold">
+                  Acuan standar ±31.000 Kg/hr
+                  {stockEndurance.excludedReconciliationCount > 0
+                    ? ' (penyesuaian saldo dikecualikan)'
+                    : ''}
                 </span>
               ) : (
                 <span>Belum ada catatan pengeluaran</span>

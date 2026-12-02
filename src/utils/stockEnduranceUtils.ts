@@ -12,6 +12,8 @@ export interface StockSafetyConfig {
   usageWindow: UsageWindowMode;
 }
 
+export const STANDARD_DAILY_USAGE_TONS = 31; // ±31.000 Kg/hari kebutuhan operasional standar
+
 export const DEFAULT_STOCK_SAFETY_CONFIG: StockSafetyConfig = {
   safetyStockTons: 200,
   warningDaysThreshold: 7,
@@ -66,8 +68,9 @@ export function saveStockSafetyConfig(config: StockSafetyConfig): void {
 export interface StockEnduranceMetrics {
   currentStockTons: number;
   avgDailyUsageTons: number;
-  usageSource: 'ACTUAL' | 'MANUAL' | 'NONE';
+  usageSource: 'ACTUAL' | 'MANUAL' | 'STANDARD' | 'NONE';
   activeUsageDaysCount: number;
+  excludedReconciliationCount: number;
   windowFallbackUsed: boolean;
   daysOfSupply: number | null;
   projectedDaysWithActivePo: number | null;
@@ -92,6 +95,18 @@ const getRecordKg = (r: CoalOutgoingRecord): number => {
   return 0;
 };
 
+const isStockReconciliationRecord = (r: CoalOutgoingRecord): boolean => {
+  if (r.isStockReconciliation) return true;
+  if (typeof r.targetStockBalanceKg === 'number' && Number.isFinite(r.targetStockBalanceKg)) {
+    return true;
+  }
+  const notes = (r.notes || '').trim();
+  if (/(?:penyesuaian\s+saldo|samakan\s+saldo|stock\s*opname)/i.test(notes)) {
+    return true;
+  }
+  return false;
+};
+
 const parseLocalYmd = (ymd: string): Date | null => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((ymd || '').trim());
   if (!match) return null;
@@ -111,11 +126,39 @@ export function computeStockEndurance(
   const criticalDays = Math.max(0, Math.min(config.criticalDaysThreshold, config.warningDaysThreshold));
   const warningDays = Math.max(criticalDays + 1, config.warningDaysThreshold);
 
-  // Aggregate outgoing kg per calendar date
+  // Aggregate genuine operational outgoing kg per calendar date
+  // (Kecualikan catatan Penyesuaian Saldo / Stock Opname agar tidak mendistorsi rata-rata pemakaian harian)
   const allDailyTotalsKg = new Map<string, number>();
+  let excludedReconciliationCount = 0;
+
   coalOutgoing.forEach((rec) => {
     const kg = getRecordKg(rec);
     if (kg <= 0 || !rec.date) return;
+
+    if (isStockReconciliationRecord(rec)) {
+      excludedReconciliationCount += 1;
+      return;
+    }
+
+    // Jika 1 baris rekap periode operasional (bukan penyesuaian saldo), sebar rata per hari agar Ton/Hr akurat
+    if (rec.periodStartDate && rec.periodEndDate && rec.periodStartDate !== rec.periodEndDate) {
+      const start = parseLocalYmd(rec.periodStartDate);
+      const end = parseLocalYmd(rec.periodEndDate);
+      if (start && end && end >= start) {
+        const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+        if (spanDays > 1 && spanDays <= 366) {
+          const perDayKg = kg / spanDays;
+          const cursor = new Date(start);
+          for (let i = 0; i < spanDays; i++) {
+            const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+            allDailyTotalsKg.set(key, (allDailyTotalsKg.get(key) || 0) + perDayKg);
+            cursor.setDate(cursor.getDate() + 1);
+          }
+          return;
+        }
+      }
+    }
+
     const key = rec.date.trim();
     allDailyTotalsKg.set(key, (allDailyTotalsKg.get(key) || 0) + kg);
   });
@@ -152,7 +195,7 @@ export function computeStockEndurance(
     activeUsageDaysCount > 0 ? Number((scopedTotalKg / 1000 / activeUsageDaysCount).toFixed(2)) : 0;
 
   let avgDailyUsageTons = 0;
-  let usageSource: 'ACTUAL' | 'MANUAL' | 'NONE' = 'NONE';
+  let usageSource: 'ACTUAL' | 'MANUAL' | 'STANDARD' | 'NONE' = 'NONE';
 
   if (config.manualDailyUsageTons > 0) {
     avgDailyUsageTons = Number(config.manualDailyUsageTons.toFixed(2));
@@ -160,6 +203,11 @@ export function computeStockEndurance(
   } else if (actualAvgDailyTons > 0) {
     avgDailyUsageTons = actualAvgDailyTons;
     usageSource = 'ACTUAL';
+  } else if (safeCurrentStockTons > 0) {
+    // Jika belum ada pengeluaran operasional harian murni (misal baru penyesuaian saldo akhir),
+    // gunakan acuan kebutuhan operasional standar ±31 Ton/hari (31.000 Kg/hari) agar estimasi bertahan akurat
+    avgDailyUsageTons = STANDARD_DAILY_USAGE_TONS;
+    usageSource = 'STANDARD';
   }
 
   const daysOfSupply =
@@ -232,6 +280,7 @@ export function computeStockEndurance(
     avgDailyUsageTons,
     usageSource,
     activeUsageDaysCount,
+    excludedReconciliationCount,
     windowFallbackUsed,
     daysOfSupply,
     projectedDaysWithActivePo,
