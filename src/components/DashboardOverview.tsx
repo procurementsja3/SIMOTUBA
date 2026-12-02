@@ -2290,9 +2290,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </span>
                   <span aria-hidden="true" className="text-[#b8875b]">·</span>
                   <span className="font-extrabold text-sky-900">
-                    Est. {Math.ceil(poToleranceStats.totalOutstandingKg / 30000).toLocaleString('id-ID')} Rit
+                    Est. {Math.ceil(poToleranceStats.totalOutstandingKg / 33000).toLocaleString('id-ID')} Rit
                   </span>
-                  <span className="text-[10px] text-[#7d4e29]">(@30.000 Kg)</span>
+                  <span className="text-[10px] text-[#7d4e29]">(@33.000 Kg)</span>
                 </div>
               </div>
 
@@ -2513,15 +2513,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                 </div>
                                 <div
                                   className="mt-1.5 pt-1 border-t border-amber-200/70 text-[10.5px] font-extrabold text-sky-900"
-                                  title={`Estimasi sisa rit = ${remainingKg.toLocaleString('id-ID')} Kg ÷ 30.000 Kg/Rit = ${(remainingKg / 30000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Rit`}
+                                  title={`Estimasi sisa rit = ${remainingKg.toLocaleString('id-ID')} Kg ÷ 33.000 Kg/Rit = ${(remainingKg / 33000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Rit`}
                                 >
-                                  <span>Est. {Math.ceil(remainingKg / 30000)} Rit</span>{' '}
+                                  <span>Est. {Math.ceil(remainingKg / 33000)} Rit</span>{' '}
                                   <span className="font-semibold text-sky-700">
-                                    ({(remainingKg / 30000).toLocaleString('id-ID', {
+                                    ({(remainingKg / 33000).toLocaleString('id-ID', {
                                       minimumFractionDigits: 2,
                                       maximumFractionDigits: 2,
                                     })}{' '}
-                                    · @30.000 Kg)
+                                    · @33.000 Kg)
                                   </span>
                                 </div>
                               </div>

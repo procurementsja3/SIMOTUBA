@@ -279,7 +279,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     setEditError(null);
   };
 
-  const DEFAULT_SCHEDULE_WEIGHT_KG = 30000;
+  const DEFAULT_SCHEDULE_WEIGHT_KG = 33000;
 
   const getSchedulePerDeliveryKg = (sch: ArrivalSchedule): number => {
     const rawKg = Number(sch.estimatedTonnage || 0);
@@ -327,7 +327,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       if (firstValid) return getSchedulePerDeliveryKg(firstValid);
     }
 
-    // 3. Default berat standar per jadwal pengiriman (30.000 Kg)
+    // 3. Default berat standar per jadwal pengiriman (33.000 Kg)
     return DEFAULT_SCHEDULE_WEIGHT_KG;
   };
 

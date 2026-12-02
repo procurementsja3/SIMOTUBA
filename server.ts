@@ -632,7 +632,7 @@ async function startServer() {
                     },
                     beratKg: {
                       type: Type.NUMBER,
-                      description: 'Berat muatan Kg (misal 30000).',
+                      description: 'Berat muatan Kg (misal 33000).',
                     },
                     jumlahArmada: {
                       type: Type.INTEGER,

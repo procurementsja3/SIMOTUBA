@@ -139,7 +139,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
     remarks: string;
   }>({
     etaDate: getLocalDateStr(),
-    estimatedTonnage: '30000',
+    estimatedTonnage: '33000',
     estimatedTruckCount: '1',
     status: 'SCHEDULED',
     remarks: '',

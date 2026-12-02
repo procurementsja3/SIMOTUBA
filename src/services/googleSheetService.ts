@@ -964,7 +964,7 @@ function deserializeScheduleRow(row: unknown[], index: number): ArrivalSchedule 
     poNumber,
     supplierName: normalizeSupplierName(strCell(row, 3, '')),
     etaDateTime: strCell(row, 4, new Date().toISOString().slice(0, 10)),
-    estimatedTonnage: numCell(row, 5, 30000),
+    estimatedTonnage: numCell(row, 5, 33000),
     estimatedTruckCount: numCell(row, 6, 1),
     originMine: strCell(row, 7) || undefined,
     status: (strCell(row, 8, 'SCHEDULED') as ArrivalSchedule['status']) || 'SCHEDULED',

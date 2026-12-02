@@ -137,7 +137,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     rowCount: '2',
     startDate: new Date().toISOString().slice(0, 10),
     ritsPerDay: 2,
-    tonnageKg: '30000',
+    tonnageKg: '33000',
     truckCount: '1',
     remarksPrefix: 'PENGIRIMAN BATUBARA RIT KE-',
     startRitNumber: '1',
@@ -230,7 +230,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const createDefaultFirstRow = (poId: string): MultiRowItem => ({
     id: `row-${Date.now()}-1`,
     etaDateTime: new Date().toISOString().slice(0, 10),
-    estimatedTonnage: '30000',
+    estimatedTonnage: '33000',
     estimatedTruckCount: 1,
     remarks: `PENGIRIMAN BATUBARA RIT KE-${getInitialPoScheduleCount(poId) + 1}`,
   });
@@ -244,7 +244,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     remarks: string;
   }>({
     etaDateTime: new Date().toISOString().slice(0, 10),
-    estimatedTonnage: '30000',
+    estimatedTonnage: '33000',
     estimatedTruckCount: 1,
     originMine: '',
     remarks: '',
@@ -1077,7 +1077,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const newRow: MultiRowItem = {
       id: `row-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       etaDateTime: nextDateStr,
-      estimatedTonnage: 30000,
+      estimatedTonnage: 33000,
       estimatedTruckCount: 1,
       remarks: `PENGIRIMAN BATUBARA RIT KE-${newRowIndex}`,
     };
@@ -1102,7 +1102,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       generated.push({
         id: `row-gen-${Date.now()}-${i}`,
         etaDateTime: todayDateStr,
-        estimatedTonnage: 30000,
+        estimatedTonnage: 33000,
         estimatedTruckCount: 1,
         remarks: `PENGIRIMAN BATUBARA RIT KE-${rowNumber}`,
       });
@@ -1161,7 +1161,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const targetDate =
       (multiRows[0]?.etaDateTime || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
     const targetDailyKg =
-      poUnscheduledKg > 0 && poUnscheduledKg < 60000 ? poUnscheduledKg : 60000;
+      poUnscheduledKg > 0 && poUnscheduledKg < 66000 ? poUnscheduledKg : 66000;
     const rit1Kg = Math.round(targetDailyKg / 2);
     const rit2Kg = Math.max(1, targetDailyKg - rit1Kg);
     const baseIdx = poScheduleCount;
@@ -1267,7 +1267,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
           item.tanggalEta && /^\d{4}-\d{2}-\d{2}/.test(item.tanggalEta)
             ? item.tanggalEta.slice(0, 10)
             : new Date().toISOString().slice(0, 10),
-        estimatedTonnage: Math.max(1, Math.round(Number(item.beratKg) || 30000)),
+        estimatedTonnage: Math.max(1, Math.round(Number(item.beratKg) || 33000)),
         estimatedTruckCount: Math.max(1, Math.round(Number(item.jumlahArmada) || 1)),
         remarks: (item.keterangan || `PENGIRIMAN BATUBARA RIT KE-${poScheduleCount + idx + 1}`).toUpperCase(),
       }))
@@ -2550,7 +2550,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                           onChange={(e) =>
                             setManualConfig((prev) => ({ ...prev, tonnageKg: e.target.value }))
                           }
-                          placeholder="30000"
+                          placeholder="33000"
                           className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 font-mono-num focus:outline-none focus:border-emerald-600"
                         />
                       </div>
@@ -2733,9 +2733,9 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                             </strong>{' '}
                             (estimasi{' '}
                             <strong className="font-mono-num text-amber-800">
-                              ~{Math.max(1, Math.ceil(poUnscheduledKg / 30000))} rit
+                              ~{Math.max(1, Math.ceil(poUnscheduledKg / 33000))} rit
                             </strong>{' '}
-                            @ 30 Ton)
+                            @ 33 Ton)
                           </div>
                         </div>
                       </div>

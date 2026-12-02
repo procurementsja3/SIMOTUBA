@@ -18,6 +18,7 @@ import {
   normalizeTransactionsSupplier,
   normalizeAuditLogsSupplier,
 } from '../utils/supplierUtils';
+import { normalizeSchedulesWeightTo33k } from '../utils/scheduleWeightUtils';
 import {
   REMOVED_PO_SCHEDULE_IDS,
   REMOVED_PO_TRANSACTION_IDS,
@@ -526,14 +527,18 @@ export const storageService = {
       const parsed: ArrivalSchedule[] = JSON.parse(data);
       if (!Array.isArray(parsed)) return [];
       const cleaned = sanitizeSchedulesForRemovedPo(parsed);
-      const { items, changedIds } = normalizeSchedulesSupplier(cleaned.items);
-      if (cleaned.removedIds.length > 0 || changedIds.length > 0) {
-        localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(items));
-        if (changedIds.length > 0) {
-          this.markLocalUpserts('schedule', changedIds);
+      const supplierNorm = normalizeSchedulesSupplier(cleaned.items);
+      const weightNorm = normalizeSchedulesWeightTo33k(supplierNorm.items);
+      const allChangedIds = Array.from(
+        new Set([...supplierNorm.changedIds, ...weightNorm.changedIds])
+      );
+      if (cleaned.removedIds.length > 0 || allChangedIds.length > 0) {
+        localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(weightNorm.items));
+        if (allChangedIds.length > 0) {
+          this.markLocalUpserts('schedule', allChangedIds);
         }
       }
-      return items;
+      return weightNorm.items;
     } catch (e) {
       console.error('Failed reading schedules from storage:', e);
       return [];
@@ -542,7 +547,8 @@ export const storageService = {
 
   saveSchedules(schedules: ArrivalSchedule[]): void {
     const cleaned = sanitizeSchedulesForRemovedPo(schedules);
-    const { items } = normalizeSchedulesSupplier(cleaned.items);
+    const { items: supplierNormalized } = normalizeSchedulesSupplier(cleaned.items);
+    const { items } = normalizeSchedulesWeightTo33k(supplierNormalized);
     localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(items));
   },
 

@@ -28,6 +28,7 @@ import {
   normalizeSchedulesSupplier,
   normalizeTransactionsSupplier,
 } from './utils/supplierUtils';
+import { normalizeSchedulesWeightTo33k } from './utils/scheduleWeightUtils';
 import {
   sanitizePurchaseOrdersForRemovedPo,
   sanitizeSchedulesForRemovedPo,
@@ -342,11 +343,19 @@ export default function App() {
       );
 
       const cloudPoNorm = normalizePurchaseOrdersSupplier(cloudPoClean.items);
-      const cloudSchNorm = normalizeSchedulesSupplier(cloudSchClean.items);
+      const cloudSchSupplierNorm = normalizeSchedulesSupplier(cloudSchClean.items);
+      const cloudSchWeightNorm = normalizeSchedulesWeightTo33k(cloudSchSupplierNorm.items);
+      const cloudSchChangedIds = Array.from(
+        new Set([...cloudSchSupplierNorm.changedIds, ...cloudSchWeightNorm.changedIds])
+      );
       const cloudTxNorm = normalizeTransactionsSupplier(cloudTxClean.items);
 
       const poMerge = storageService.mergeCloudCollection('po', cloudPoNorm.items, latestLocalPos);
-      const schMerge = storageService.mergeCloudCollection('schedule', cloudSchNorm.items, latestLocalSchs);
+      const schMerge = storageService.mergeCloudCollection(
+        'schedule',
+        cloudSchWeightNorm.items,
+        latestLocalSchs
+      );
       const txMerge = storageService.mergeCloudCollection('transaction', cloudTxNorm.items, latestLocalTxs);
 
       const nextPosMerged = sortPos(poMerge.merged);
@@ -374,8 +383,8 @@ export default function App() {
       if (cloudPoNorm.changedIds.length > 0) {
         storageService.markLocalUpserts('po', cloudPoNorm.changedIds);
       }
-      if (cloudSchNorm.changedIds.length > 0) {
-        storageService.markLocalUpserts('schedule', cloudSchNorm.changedIds);
+      if (cloudSchChangedIds.length > 0) {
+        storageService.markLocalUpserts('schedule', cloudSchChangedIds);
       }
       if (cloudTxNorm.changedIds.length > 0) {
         storageService.markLocalUpserts('transaction', cloudTxNorm.changedIds);
@@ -431,11 +440,23 @@ export default function App() {
             if (isDisposed) return;
             const latestLocal = storageService.getSchedules();
             const cleaned = sanitizeSchedulesForRemovedPo(nextSchs);
-            const norm = normalizeSchedulesSupplier(cleaned.items);
-            const { merged } = storageService.mergeCloudCollection('schedule', norm.items, latestLocal);
+            const supplierNorm = normalizeSchedulesSupplier(cleaned.items);
+            const weightNorm = normalizeSchedulesWeightTo33k(supplierNorm.items);
+            const changedIds = Array.from(
+              new Set([...supplierNorm.changedIds, ...weightNorm.changedIds])
+            );
+            const { merged } = storageService.mergeCloudCollection(
+              'schedule',
+              weightNorm.items,
+              latestLocal
+            );
             const sorted = sortSchedules(merged);
             setSchedules(sorted);
             storageService.saveSchedules(sorted);
+            if (changedIds.length > 0) {
+              storageService.markLocalUpserts('schedule', changedIds);
+              void flushPendingCloudSync();
+            }
           },
           onTransactions: (nextTxs) => {
             if (isDisposed) return;
@@ -490,6 +511,7 @@ export default function App() {
         const cloud = await simotubaFirestoreService.fetchAllSnapshot();
         if (!isDisposed) {
           applyCloudSnapshot(cloud);
+          await flushPendingCloudSync();
         }
       } catch (err) {
         console.warn('Periodic cloud refresh warning:', err);
