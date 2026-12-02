@@ -338,17 +338,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const initialSelectedPoId = initialPoId || activePos[0]?.id || purchaseOrders[0]?.id || '';
   const [selectedPoId, setSelectedPoId] = useState<string>(initialSelectedPoId);
 
-  const getInitialPoScheduleCount = (poId: string) =>
-    poId ? schedules.filter((s) => s.poId === poId).length : 0;
-
-  const createDefaultFirstRow = (poId: string): MultiRowItem => ({
-    id: `row-${Date.now()}-1`,
-    etaDateTime: new Date().toISOString().slice(0, 10),
-    estimatedTonnage: '33000',
-    estimatedTruckCount: 1,
-    remarks: `PENGIRIMAN BATUBARA RIT KE-${getInitialPoScheduleCount(poId) + 1}`,
-  });
-
   // Single Form State (Allows fluid manual typing and revision)
   const [singleFormData, setSingleFormData] = useState<{
     etaDateTime: string;
@@ -364,10 +353,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     remarks: '',
   });
 
-  // Multi Rows State for Batch Adding (up to 20 per PO, allows fluid manual typing and revision)
-  const [multiRows, setMultiRows] = useState<MultiRowItem[]>(() => [
-    createDefaultFirstRow(initialSelectedPoId),
-  ]);
+  // Multi Rows State for Batch Adding (starts empty until user adds/generates schedule rows)
+  const [multiRows, setMultiRows] = useState<MultiRowItem[]>([]);
 
   // Default interval hours for subsequent rows
   const defaultIntervalHours = 2;
@@ -377,7 +364,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     if (initialPoId) {
       const existingCount = schedules.filter((s) => s.poId === initialPoId).length;
       setSelectedPoId(initialPoId);
-      setMultiRows([createDefaultFirstRow(initialPoId)]);
+      setMultiRows([]);
       setManualConfig((prev) => ({
         ...prev,
         startRitNumber: String(existingCount + 1),
@@ -1336,10 +1323,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Remove a row in multi mode
   const handleRemoveMultiRow = (rowId: string) => {
-    if (multiRows.length <= 1) {
-      setCreateError('Minimal 1 data jadwal harus ada.');
-      return;
-    }
     setCreateError(null);
     const filtered = multiRows.filter((r) => r.id !== rowId);
     setMultiRows(
@@ -1644,7 +1627,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   ...prev,
                   startRitNumber: String(targetCount + 1),
                 }));
-                setMultiRows([createDefaultFirstRow(targetPoId)]);
+                setMultiRows([]);
                 setIsModalOpen(true);
               }}
               className="flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-lg transition-colors shadow-xs whitespace-nowrap cursor-pointer"
@@ -3189,44 +3172,44 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   </div>
                 )}
 
-                {/* Rows List */}
-                <div className="space-y-3">
-                  {multiRows.map((row, idx) => {
-                    const rowSlotNumber = poScheduleCount + idx + 1;
-                    return (
-                      <div
-                        key={row.id}
-                        className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-2.5 relative group shadow-xs"
-                      >
-                        <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
-                          <span className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-2 font-mono-num">
-                            <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-900 border border-amber-300 flex items-center justify-center text-[11px] font-bold">
-                              {idx + 1}
+                {/* Rows List (only displayed once schedule rows have been added) */}
+                {multiRows.length > 0 && (
+                  <div className="space-y-3">
+                    {multiRows.map((row, idx) => {
+                      const rowSlotNumber = poScheduleCount + idx + 1;
+                      return (
+                        <div
+                          key={row.id}
+                          className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5 sm:p-4 space-y-2.5 relative group shadow-xs"
+                        >
+                          <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
+                            <span className="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-2 font-mono-num">
+                              <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-900 border border-amber-300 flex items-center justify-center text-[11px] font-bold">
+                                {idx + 1}
+                              </span>
+                              Data Jadwal #{idx + 1} (Jadwal ke-{rowSlotNumber} dari {MAX_SCHEDULES_PER_PO})
                             </span>
-                            Data Jadwal #{idx + 1} (Jadwal ke-{rowSlotNumber} dari {MAX_SCHEDULES_PER_PO})
-                          </span>
 
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleDuplicateMultiRow(row.id)}
-                              disabled={multiRows.length >= remainingQuota || isQuotaFull}
-                              className="p-1.5 text-slate-500 hover:text-sky-700 hover:bg-sky-50 rounded disabled:opacity-30 transition-colors cursor-pointer"
-                              title="Duplikat baris jadwal ini"
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveMultiRow(row.id)}
-                              disabled={multiRows.length <= 1}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded disabled:opacity-30 transition-colors cursor-pointer"
-                              title="Hapus baris jadwal ini"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleDuplicateMultiRow(row.id)}
+                                disabled={multiRows.length >= remainingQuota || isQuotaFull}
+                                className="p-1.5 text-slate-500 hover:text-sky-700 hover:bg-sky-50 rounded disabled:opacity-30 transition-colors cursor-pointer"
+                                title="Duplikat baris jadwal ini"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMultiRow(row.id)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                                title="Hapus baris jadwal ini"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
                           </div>
-                        </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
                           <div className="md:col-span-3">
@@ -3306,9 +3289,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                           </div>
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
             </div>
 
             {/* Sticky Full-Width Footer Summary & Actions */}
