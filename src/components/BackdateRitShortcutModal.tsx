@@ -42,13 +42,20 @@ const generateTicketNumberForDate = (
   const yy = parts[0] ? parts[0].slice(-2) : '26';
   const mm = parts[1] || '01';
   const dd = parts[2] || '01';
-  const prefix = `WB-${yy}${mm}${dd}-`;
+  const dateCode = `${yy}${mm}${dd}`;
+  const prefix = `SJA-${dateCode}-`;
+  const legacyPrefix = `WB-${dateCode}-`;
 
   let maxSeq = 0;
   transactions.forEach((tx) => {
     const tNo = (tx.ticketNumber || '').trim().toUpperCase();
-    if (tNo.startsWith(prefix)) {
-      const seqPart = parseInt(tNo.slice(prefix.length), 10);
+    const matchedPrefix = tNo.startsWith(prefix)
+      ? prefix
+      : tNo.startsWith(legacyPrefix)
+        ? legacyPrefix
+        : null;
+    if (matchedPrefix) {
+      const seqPart = parseInt(tNo.slice(matchedPrefix.length), 10);
       if (!Number.isNaN(seqPart) && seqPart > maxSeq) {
         maxSeq = seqPart;
       }
@@ -228,7 +235,7 @@ export const BackdateRitShortcutModal: React.FC<BackdateRitShortcutModalProps> =
     const finalTicket =
       ticketNumber.trim() || generateTicketNumberForDate(deliveryDate, transactions);
     const finalSjNo =
-      suratJalanNumber.trim() || `SJ-${finalTicket.replace(/^WB-/i, '')}`;
+      suratJalanNumber.trim() || `SJ-${finalTicket.replace(/^(?:WB|SJA)-/i, '')}`;
 
     // Interpolate intermediate station timestamps proportionally between Gate In and Gate Out
     const inMs = timeRangePreview.inDate.getTime();
@@ -503,7 +510,7 @@ export const BackdateRitShortcutModal: React.FC<BackdateRitShortcutModalProps> =
                     setTicketNumber(e.target.value);
                     setTicketManuallyEdited(true);
                   }}
-                  placeholder="WB-261117-001"
+                  placeholder="SJA-261117-001"
                   className="w-full bg-white border border-slate-300 focus:border-amber-500 rounded-lg px-3 py-1.5 text-xs font-mono-num font-semibold text-slate-900 focus:outline-none"
                 />
               </div>

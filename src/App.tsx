@@ -23,6 +23,7 @@ import {
 } from './components/SheetMutationConfirmModal';
 import { storageService } from './services/storageService';
 import { evaluatePoQuotaStatus } from './utils/poQuotaUtils';
+import { formatDisplayTicketNumber } from './utils/ticketUtils';
 import {
   normalizePurchaseOrdersSupplier,
   normalizeSchedulesSupplier,
@@ -1640,7 +1641,7 @@ export default function App() {
       'DELETE_TRANSACTION',
       'TRANSACTION',
       txId,
-      `Hapus riwayat bongkar ${targetTx.vehiclePlate} (PO: ${targetTx.poNumber}, Tiket: ${targetTx.ticketNumber})`
+      `Hapus riwayat bongkar ${targetTx.vehiclePlate} (PO: ${targetTx.poNumber}, Tiket: ${formatDisplayTicketNumber(targetTx.ticketNumber)})`
     );
 
     storageService.markLocalDeletes('transaction', [txId]);
@@ -1689,7 +1690,7 @@ export default function App() {
 
     promptSheetMutation({
       title: `Hapus Riwayat Bongkar ${targetTx.vehiclePlate} dari Google Sheets?`,
-      description: `Transaksi ${targetTx.vehiclePlate} (Tiket ${targetTx.ticketNumber}) akan dihapus dari Google Spreadsheet${affectedPo ? ' dan realisasi kuota PO akan disesuaikan' : ''}.`,
+      description: `Transaksi ${targetTx.vehiclePlate} (Tiket ${formatDisplayTicketNumber(targetTx.ticketNumber)}) akan dihapus dari Google Spreadsheet${affectedPo ? ' dan realisasi kuota PO akan disesuaikan' : ''}.`,
       affectedTabs,
       nextPos: updatedPos,
       nextSchs: updatedSchs,
@@ -1792,7 +1793,7 @@ export default function App() {
       'CHECK_IN_GATE_IN',
       'TRANSACTION',
       finalNewTx.id,
-      `Gate In ${finalNewTx.vehiclePlate} (${finalNewTx.driverName}) · Tiket ${finalNewTx.ticketNumber}`,
+      `Gate In ${finalNewTx.vehiclePlate} (${finalNewTx.driverName}) · Tiket ${formatDisplayTicketNumber(finalNewTx.ticketNumber)}`,
       `PO: ${finalNewTx.poNumber} · Berat SJ: ${finalNewTx.suratJalanWeight} kg${excessNoteForAudit}`
     );
 
@@ -1836,7 +1837,7 @@ export default function App() {
 
     promptSheetMutation({
       title: `Simpan Gate In ${finalNewTx.vehiclePlate} ke Google Sheets?`,
-      description: `Menyimpan tiket ${finalNewTx.ticketNumber} (${finalNewTx.vehiclePlate} · PO ${finalNewTx.poNumber}) ke tab DATA_TRANSAKSI_TIMBANGAN.`,
+      description: `Menyimpan tiket ${formatDisplayTicketNumber(finalNewTx.ticketNumber)} (${finalNewTx.vehiclePlate} · PO ${finalNewTx.poNumber}) ke tab DATA_TRANSAKSI_TIMBANGAN.`,
       affectedTabs: [SHEET_TABS.TRANSACTIONS, SHEET_TABS.SCHEDULES, SHEET_TABS.AUDIT],
       nextPos: purchaseOrders,
       nextSchs: updatedSchs,
@@ -1981,7 +1982,7 @@ export default function App() {
 
     promptSheetMutation({
       title: `Simpan Data Timbang Masuk (${targetTx.vehiclePlate}) ke Google Sheets?`,
-      description: `Berat Gross ${grossWeight.toLocaleString('id-ID')} kg untuk tiket ${targetTx.ticketNumber} akan disimpan ke tab DATA_TRANSAKSI_TIMBANGAN.`,
+      description: `Berat Gross ${grossWeight.toLocaleString('id-ID')} kg untuk tiket ${formatDisplayTicketNumber(targetTx.ticketNumber)} akan disimpan ke tab DATA_TRANSAKSI_TIMBANGAN.`,
       affectedTabs: [SHEET_TABS.TRANSACTIONS, SHEET_TABS.SCHEDULES, SHEET_TABS.AUDIT],
       nextPos: purchaseOrders,
       nextSchs: updatedSchs,
@@ -2389,7 +2390,7 @@ export default function App() {
       'TRANSACTION',
       finalTx.id,
       `Input Rit Susulan ${finalTx.vehiclePlate} (${finalTx.supplierName}) Tgl ${txDateDisplay} · Netto ${(nettoKgAdded / 1000).toFixed(2)} Ton`,
-      `PO: ${finalTx.poNumber} · Tiket: ${finalTx.ticketNumber} · Berat Netto: ${nettoKgAdded.toLocaleString('id-ID')} kg`
+      `PO: ${finalTx.poNumber} · Tiket: ${formatDisplayTicketNumber(finalTx.ticketNumber)} · Berat Netto: ${nettoKgAdded.toLocaleString('id-ID')} kg`
     );
 
     storageService.markLocalUpserts('transaction', [finalTx.id]);
@@ -2468,7 +2469,7 @@ export default function App() {
       'ADMIN_EDIT_TRANSACTION',
       'TRANSACTION',
       stampedTx.id,
-      `Revisi riwayat ${stampedTx.vehiclePlate} (${stampedTx.ticketNumber})`,
+      `Revisi riwayat ${stampedTx.vehiclePlate} (${formatDisplayTicketNumber(stampedTx.ticketNumber)})`,
       `Netto: ${stampedTx.nettoTons.toFixed(2)} Ton`
     );
 
@@ -2500,11 +2501,11 @@ export default function App() {
       }
     );
 
-    showToast(`Data operasional ${updatedTx.vehiclePlate} (${updatedTx.ticketNumber}) berhasil diperbarui.`);
+    showToast(`Data operasional ${updatedTx.vehiclePlate} (${formatDisplayTicketNumber(updatedTx.ticketNumber)}) berhasil diperbarui.`);
 
     promptSheetMutation({
       title: `Perbarui Revisi Transaksi ${updatedTx.vehiclePlate} di Google Sheets?`,
-      description: `Revisi tiket ${updatedTx.ticketNumber} (Netto: ${updatedTx.nettoTons.toFixed(2)} Ton) akan diperbarui di tab DATA_TRANSAKSI_TIMBANGAN${poDeltaUpdate ? ' dan DATA_PURCHASE_ORDER' : ''}.`,
+      description: `Revisi tiket ${formatDisplayTicketNumber(updatedTx.ticketNumber)} (Netto: ${updatedTx.nettoTons.toFixed(2)} Ton) akan diperbarui di tab DATA_TRANSAKSI_TIMBANGAN${poDeltaUpdate ? ' dan DATA_PURCHASE_ORDER' : ''}.`,
       affectedTabs: [
         SHEET_TABS.TRANSACTIONS,
         ...(poDeltaUpdate ? [SHEET_TABS.PO] : []),

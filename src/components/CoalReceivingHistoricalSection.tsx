@@ -44,8 +44,13 @@ interface HistoricalGroup {
     vendorName: string;
     truckCount: number;
     nettoTons: number;
+    scheduledRits: number;
+    poNumbers: string[];
+    remainingQuotaKg: number;
+    quotaStatus: 'CLOSE' | 'BERJALAN' | null;
   }>;
   isCurrent?: boolean;
+  isPeriodPast?: boolean;
 }
 
 interface VendorRitaseBreakdown {
@@ -78,11 +83,27 @@ const MONTH_SHORT = [
   'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'
 ];
 
+const MIN_PO_ACTIVE_QUOTA_KG = 33000; // Minimal 33.000 Kg (33 Ton / 1 Rit) dianggap kuota PO masih berjalan
+
+// Timezone-safe date parser (prevents YYYY-MM-DD from shifting into prior ISO week on UTC-negative clients)
+const parseSafePeriodDate = (rawStr?: string): Date => {
+  if (!rawStr) return new Date();
+  const trimmed = rawStr.trim();
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnlyMatch) {
+    const [, y, m, d] = dateOnlyMatch;
+    return new Date(Number(y), Number(m) - 1, Number(d), 12, 0, 0);
+  }
+  const parsed = new Date(trimmed);
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
+};
+
 // Helper to calculate ISO Week number and Monday date
 const getISOWeekDetails = (d: Date) => {
   const target = new Date(d.valueOf());
   const dayNr = (d.getDay() + 6) % 7; // Monday = 0
   target.setDate(target.getDate() - dayNr + 3);
+  const isoYear = target.getFullYear();
   const firstThursday = target.valueOf();
   target.setMonth(0, 1);
   if (target.getDay() !== 4) {
@@ -103,7 +124,7 @@ const getISOWeekDetails = (d: Date) => {
   const pad = (n: number) => String(n).padStart(2, '0');
   const rangeStr = `${pad(monday.getDate())}/${pad(monday.getMonth() + 1)} - ${pad(sunday.getDate())}/${pad(sunday.getMonth() + 1)}/${sunday.getFullYear()}`;
 
-  return { weekNumber, monday, sunday, rangeStr };
+  return { isoYear, weekNumber, monday, sunday, rangeStr };
 };
 
 // Helper to extract reliable net ton from transaction
@@ -150,9 +171,108 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
     );
   }, [transactions, selectedSupplierFilter]);
 
-  // Aggregate ONLY real created transactions into period groups
+  // Pre-compute each PO's remaining quota status across all real transactions
+  const poQuotaMeta = useMemo(() => {
+    const byId = new Map<
+      string,
+      { po: PurchaseOrder; remainingKg: number; isQuotaClosed: boolean }
+    >();
+    const byNumber = new Map<
+      string,
+      Array<{ po: PurchaseOrder; remainingKg: number; isQuotaClosed: boolean }>
+    >();
+    const bySupplier = new Map<
+      string,
+      Array<{ po: PurchaseOrder; remainingKg: number; isQuotaClosed: boolean }>
+    >();
+
+    purchaseOrders.forEach((po) => {
+      const targetKg = Math.max(0, Number(po.targetTonnage || 0));
+      const normPoNum = (po.poNumber || '').trim().toUpperCase();
+      const normPoSup = normalizeSupplierName(po.supplierName).toUpperCase();
+
+      let matchedNettoCount = 0;
+      let totalNettoKg = 0;
+      transactions.forEach((tx) => {
+        if (tx.status === 'REJECTED') return;
+        const samePo =
+          (po.id && tx.poId === po.id) ||
+          (Boolean(normPoNum) &&
+            (tx.poNumber || '').trim().toUpperCase() === normPoNum &&
+            (!normPoSup ||
+              !tx.supplierName ||
+              normalizeSupplierName(tx.supplierName).toUpperCase() === normPoSup));
+        if (!samePo) return;
+        const nettoKg = Math.round(getTransactionNettoTon(tx) * 1000);
+        if (nettoKg > 0) {
+          matchedNettoCount += 1;
+          totalNettoKg += nettoKg;
+        }
+      });
+
+      const actualReceivedKg =
+        matchedNettoCount > 0 ? totalNettoKg : Math.max(0, Number(po.receivedTonnage || 0));
+      const remainingKg = Math.max(0, targetKg - actualReceivedKg);
+      const isQuotaClosed =
+        po.status === 'CLOSED' || (targetKg > 0 && remainingKg < MIN_PO_ACTIVE_QUOTA_KG);
+
+      const meta = { po, remainingKg, isQuotaClosed };
+      if (po.id) byId.set(po.id, meta);
+      if (normPoNum) {
+        const list = byNumber.get(normPoNum) || [];
+        list.push(meta);
+        byNumber.set(normPoNum, list);
+      }
+      if (normPoSup) {
+        const list = bySupplier.get(normPoSup) || [];
+        list.push(meta);
+        bySupplier.set(normPoSup, list);
+      }
+    });
+
+    return { byId, byNumber, bySupplier };
+  }, [purchaseOrders, transactions]);
+
+  // Aggregate ONLY real created transactions into period groups (enriched with scheduled PO vendors in the same period)
   const historicalData: HistoricalGroup[] = useMemo(() => {
     if (filteredTransactions.length === 0) return [];
+
+    const getPeriodInfo = (rawDateStr?: string) => {
+      const validDate = parseSafePeriodDate(rawDateStr);
+      const yr = validDate.getFullYear();
+      const mth = validDate.getMonth();
+
+      if (periodType === 'MINGGUAN') {
+        const { isoYear, weekNumber, monday, sunday, rangeStr } = getISOWeekDetails(validDate);
+        return {
+          key: `${isoYear}-W${String(weekNumber).padStart(2, '0')}`,
+          label: `Minggu ${weekNumber} (${rangeStr})`,
+          shortLabel: `W-${weekNumber} (${MONTH_SHORT[mth]})`,
+          dateRange: rangeStr,
+          sortTimestamp: monday.getTime(),
+          endTimestamp: sunday.getTime(),
+        };
+      }
+      if (periodType === 'BULANAN') {
+        const lastDay = new Date(yr, mth + 1, 0).getDate();
+        return {
+          key: `${yr}-${String(mth + 1).padStart(2, '0')}`,
+          label: `${MONTH_NAMES[mth]} ${yr}`,
+          shortLabel: `${MONTH_SHORT[mth]} '${String(yr).slice(-2)}`,
+          dateRange: `01/${String(mth + 1).padStart(2, '0')} - ${lastDay}/${String(mth + 1).padStart(2, '0')}/${yr}`,
+          sortTimestamp: new Date(yr, mth, 1).getTime(),
+          endTimestamp: new Date(yr, mth + 1, 0, 23, 59, 59, 999).getTime(),
+        };
+      }
+      return {
+        key: `${yr}`,
+        label: `Tahun ${yr}`,
+        shortLabel: `Thn ${yr}`,
+        dateRange: `01/01/${yr} - 31/12/${yr}`,
+        sortTimestamp: new Date(yr, 0, 1).getTime(),
+        endTimestamp: new Date(yr, 11, 31, 23, 59, 59, 999).getTime(),
+      };
+    };
 
     const groupsMap = new Map<string, {
       periodKey: string;
@@ -160,63 +280,58 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
       shortLabel: string;
       dateRange: string;
       sortTimestamp: number;
+      endTimestamp: number;
       txs: CoalTransaction[];
+      periodSchedules: ArrivalSchedule[];
     }>();
 
     const now = new Date();
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth();
-    const { weekNumber: currentWeek } = getISOWeekDetails(now);
+    const { isoYear: currentIsoYear, weekNumber: currentWeek } = getISOWeekDetails(now);
 
     filteredTransactions.forEach((tx) => {
-      // Parse transaction date
       const dateStr = tx.gateInTime || tx.suratJalanDate || tx.weighInTime || '';
-      const date = dateStr ? new Date(dateStr) : new Date();
-      const validDate = isNaN(date.getTime()) ? new Date() : date;
-      const yr = validDate.getFullYear();
-      const mth = validDate.getMonth();
+      const info = getPeriodInfo(dateStr);
 
-      let key = '';
-      let label = '';
-      let shortLabel = '';
-      let dateRange = '';
-      let sortTimestamp = validDate.getTime();
-
-      if (periodType === 'MINGGUAN') {
-        const { weekNumber, monday, rangeStr } = getISOWeekDetails(validDate);
-        key = `${yr}-W${String(weekNumber).padStart(2, '0')}`;
-        label = `Minggu ${weekNumber} (${rangeStr})`;
-        shortLabel = `W-${weekNumber} (${MONTH_SHORT[mth]})`;
-        dateRange = rangeStr;
-        sortTimestamp = monday.getTime();
-      } else if (periodType === 'BULANAN') {
-        key = `${yr}-${String(mth + 1).padStart(2, '0')}`;
-        label = `${MONTH_NAMES[mth]} ${yr}`;
-        shortLabel = `${MONTH_SHORT[mth]} '${String(yr).slice(-2)}`;
-        const lastDay = new Date(yr, mth + 1, 0).getDate();
-        dateRange = `01/${String(mth + 1).padStart(2, '0')} - ${lastDay}/${String(mth + 1).padStart(2, '0')}/${yr}`;
-        sortTimestamp = new Date(yr, mth, 1).getTime();
-      } else {
-        // TAHUNAN
-        key = `${yr}`;
-        label = `Tahun ${yr}`;
-        shortLabel = `Thn ${yr}`;
-        dateRange = `01/01/${yr} - 31/12/${yr}`;
-        sortTimestamp = new Date(yr, 0, 1).getTime();
-      }
-
-      if (!groupsMap.has(key)) {
-        groupsMap.set(key, {
-          periodKey: key,
-          label,
-          shortLabel,
-          dateRange,
-          sortTimestamp,
+      if (!groupsMap.has(info.key)) {
+        groupsMap.set(info.key, {
+          periodKey: info.key,
+          label: info.label,
+          shortLabel: info.shortLabel,
+          dateRange: info.dateRange,
+          sortTimestamp: info.sortTimestamp,
+          endTimestamp: info.endTimestamp,
           txs: [],
+          periodSchedules: [],
         });
       }
 
-      groupsMap.get(key)!.txs.push(tx);
+      groupsMap.get(info.key)!.txs.push(tx);
+    });
+
+    // Attach active/completed schedules matching existing period buckets so vendors with PO schedules in that week/period also appear
+    schedules.forEach((sch) => {
+      if (sch.status === 'CANCELLED' || sch.status === 'REJECTED') return;
+      const matchedMeta =
+        (sch.poId ? poQuotaMeta.byId.get(sch.poId) : undefined) ||
+        (sch.poNumber
+          ? (poQuotaMeta.byNumber.get(sch.poNumber.trim().toUpperCase()) || [])[0]
+          : undefined);
+      const rawVendorName = sch.supplierName || matchedMeta?.po.supplierName || '';
+      const normalizedVendor = normalizeSupplierName(rawVendorName);
+      if (
+        selectedSupplierFilter !== 'ALL' &&
+        normalizedVendor !== selectedSupplierFilter
+      ) {
+        return;
+      }
+      if (!sch.etaDateTime) return;
+      const info = getPeriodInfo(sch.etaDateTime);
+      const targetGroup = groupsMap.get(info.key);
+      if (targetGroup) {
+        targetGroup.periodSchedules.push(sch);
+      }
     });
 
     // Transform into computed HistoricalGroup array
@@ -285,39 +400,139 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
             ? Number((validShrink.reduce((a, b) => a + b, 0) / validShrink.length).toFixed(2))
             : null;
 
-      // Primary supplier & per-vendor breakdown in this group
+      // Primary supplier & per-vendor breakdown (combining transactions + PO schedules in this period)
       const vendorStatsMap = new Map<
         string,
-        { vendorName: string; truckCount: number; nettoTons: number }
+        {
+          vendorName: string;
+          truckCount: number;
+          nettoTons: number;
+          scheduledRits: number;
+          poIds: Set<string>;
+          poNumbers: Set<string>;
+        }
       >();
-      g.txs.forEach((t) => {
-        const name = normalizeSupplierName(t.supplierName) || 'Tidak Disebutkan';
+
+      const getOrCreateVendorStat = (rawName: string) => {
+        const name = normalizeSupplierName(rawName) || 'Tidak Disebutkan';
         const key = name.toUpperCase();
-        const existing = vendorStatsMap.get(key) || {
-          vendorName: name,
-          truckCount: 0,
-          nettoTons: 0,
-        };
+        if (!vendorStatsMap.has(key)) {
+          vendorStatsMap.set(key, {
+            vendorName: name,
+            truckCount: 0,
+            nettoTons: 0,
+            scheduledRits: 0,
+            poIds: new Set<string>(),
+            poNumbers: new Set<string>(),
+          });
+        }
+        return vendorStatsMap.get(key)!;
+      };
+
+      g.txs.forEach((t) => {
+        const existing = getOrCreateVendorStat(t.supplierName);
         existing.truckCount += 1;
         existing.nettoTons = Number((existing.nettoTons + getTransactionNettoTon(t)).toFixed(2));
-        vendorStatsMap.set(key, existing);
+        if (t.poId) existing.poIds.add(t.poId);
+        const poNo = (t.poNumber || (t.poId ? poNumberById.get(t.poId) : '') || '').trim();
+        if (poNo) existing.poNumbers.add(poNo);
       });
-      const vendors = Array.from(vendorStatsMap.values()).sort((a, b) => {
-        if (b.truckCount !== a.truckCount) return b.truckCount - a.truckCount;
-        if (b.nettoTons !== a.nettoTons) return b.nettoTons - a.nettoTons;
-        return a.vendorName.localeCompare(b.vendorName);
-      });
-      const primarySupplier = vendors.length > 0 ? vendors[0].vendorName : '-';
 
-      // Check if this group represents the current period
+      g.periodSchedules.forEach((sch) => {
+        const matchedMeta =
+          (sch.poId ? poQuotaMeta.byId.get(sch.poId) : undefined) ||
+          (sch.poNumber
+            ? (poQuotaMeta.byNumber.get(sch.poNumber.trim().toUpperCase()) || [])[0]
+            : undefined);
+        const existing = getOrCreateVendorStat(
+          sch.supplierName || matchedMeta?.po.supplierName || ''
+        );
+        existing.scheduledRits += 1;
+        if (sch.poId) existing.poIds.add(sch.poId);
+        const poNo = (sch.poNumber || matchedMeta?.po.poNumber || '').trim();
+        if (poNo) existing.poNumbers.add(poNo);
+      });
+
+      // Check if this group represents the current running period or a past period
       let isCurrent = false;
       if (periodType === 'MINGGUAN') {
-        isCurrent = g.periodKey === `${currentYear}-W${String(currentWeek).padStart(2, '0')}`;
+        isCurrent = g.periodKey === `${currentIsoYear}-W${String(currentWeek).padStart(2, '0')}`;
       } else if (periodType === 'BULANAN') {
         isCurrent = g.periodKey === `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
       } else {
         isCurrent = g.periodKey === `${currentYear}`;
       }
+      const isPeriodPast = !isCurrent && now.getTime() > g.endTimestamp;
+
+      const vendors = Array.from(vendorStatsMap.values())
+        .map((v) => {
+          const vendorKey = v.vendorName.toUpperCase();
+          const matchedMetaMap = new Map<
+            string,
+            { po: PurchaseOrder; remainingKg: number; isQuotaClosed: boolean }
+          >();
+
+          v.poIds.forEach((pid) => {
+            const meta = poQuotaMeta.byId.get(pid);
+            if (meta) matchedMetaMap.set(meta.po.id, meta);
+          });
+
+          v.poNumbers.forEach((poNo) => {
+            const candidates = poQuotaMeta.byNumber.get(poNo.toUpperCase()) || [];
+            candidates.forEach((meta) => {
+              const supUpper = normalizeSupplierName(meta.po.supplierName).toUpperCase();
+              if (!supUpper || supUpper === vendorKey || candidates.length === 1) {
+                matchedMetaMap.set(meta.po.id, meta);
+              }
+            });
+          });
+
+          if (matchedMetaMap.size === 0) {
+            const supplierPos = poQuotaMeta.bySupplier.get(vendorKey) || [];
+            supplierPos.forEach((meta) => matchedMetaMap.set(meta.po.id, meta));
+          }
+
+          const matchedMetas = Array.from(matchedMetaMap.values());
+          let quotaStatus: 'CLOSE' | 'BERJALAN' | null = null;
+          let remainingQuotaKg = 0;
+
+          if (isPeriodPast) {
+            // Periode week/bulan/tahun sudah lewat -> semua vendor di periode lalu berstatus CLOSE
+            quotaStatus = 'CLOSE';
+          } else if (matchedMetas.length > 0) {
+            // Periode sedang berjalan: cek sisa kuota PO per vendor
+            const hasAvailablePo = matchedMetas.some((m) => !m.isQuotaClosed);
+            quotaStatus = hasAvailablePo ? 'BERJALAN' : 'CLOSE';
+            remainingQuotaKg = matchedMetas.reduce(
+              (sum, m) => sum + (!m.isQuotaClosed ? m.remainingKg : 0),
+              0
+            );
+          } else if (isCurrent) {
+            quotaStatus = 'BERJALAN';
+          }
+
+          return {
+            vendorName: v.vendorName,
+            truckCount: v.truckCount,
+            nettoTons: v.nettoTons,
+            scheduledRits: v.scheduledRits,
+            poNumbers: Array.from(v.poNumbers).sort((a, b) => a.localeCompare(b, 'id-ID')),
+            remainingQuotaKg,
+            quotaStatus,
+          };
+        })
+        .sort((a, b) => {
+          const getStatusRank = (status: 'CLOSE' | 'BERJALAN' | null) =>
+            status === 'BERJALAN' ? 0 : status === 'CLOSE' ? 1 : 2;
+          const rankDiff = getStatusRank(a.quotaStatus) - getStatusRank(b.quotaStatus);
+          if (rankDiff !== 0) return rankDiff;
+          if (b.truckCount !== a.truckCount) return b.truckCount - a.truckCount;
+          if (b.nettoTons !== a.nettoTons) return b.nettoTons - a.nettoTons;
+          if (b.scheduledRits !== a.scheduledRits) return b.scheduledRits - a.scheduledRits;
+          return a.vendorName.localeCompare(b.vendorName);
+        });
+
+      const primarySupplier = vendors.length > 0 ? vendors[0].vendorName : '-';
 
       return {
         id: g.periodKey,
@@ -338,12 +553,13 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
         poNumbers: poNumbersInGroup,
         vendors,
         isCurrent,
+        isPeriodPast,
       };
     });
 
     // Sort chronologically (oldest to newest for natural left-to-right bar chart)
     return groups.sort((a, b) => a.sortTimestamp - b.sortTimestamp);
-  }, [filteredTransactions, purchaseOrders, periodType]);
+  }, [filteredTransactions, schedules, purchaseOrders, periodType, selectedSupplierFilter, poQuotaMeta]);
 
   // Overall totals across the aggregated real data
   const summary = useMemo(() => {
@@ -612,6 +828,12 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
 
     const rows = historicalData.map((item) => {
       const pct = item.targetTons > 0 ? ((item.nettoTons / item.targetTons) * 100).toFixed(1) : '0';
+      const supplierStatusText =
+        item.vendors.length > 0
+          ? item.vendors
+              .map((v) => (v.quotaStatus ? `${v.vendorName} (${v.quotaStatus})` : v.vendorName))
+              .join('; ')
+          : item.primarySupplier;
       return [
         item.label,
         item.dateRange,
@@ -625,7 +847,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
         item.avgCalorieGAR !== null ? item.avgCalorieGAR : '-',
         item.avgTotalMoisture !== null ? item.avgTotalMoisture : '-',
         item.avgShrinkagePct !== null ? `${item.avgShrinkagePct}%` : '-',
-        item.primarySupplier,
+        supplierStatusText,
       ];
     });
 
@@ -1012,9 +1234,22 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                                 key={v.vendorName}
                                 className="flex items-center justify-between gap-3 text-[10px] leading-tight"
                               >
-                                <span className="font-semibold text-slate-800">{v.vendorName}</span>
+                                <span className="font-semibold text-slate-800">
+                                  {v.vendorName}
+                                  {v.quotaStatus && (
+                                    <span
+                                      className={`ml-1 font-bold ${
+                                        v.quotaStatus === 'CLOSE' ? 'text-rose-700' : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      ({v.quotaStatus})
+                                    </span>
+                                  )}
+                                </span>
                                 <span className="font-mono-num font-bold text-amber-800">
-                                  {v.nettoTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T ({v.truckCount} rit)
+                                  {v.truckCount > 0
+                                    ? `${v.nettoTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} T (${v.truckCount} rit)`
+                                    : `Jadwal ${v.scheduledRits} rit`}
                                 </span>
                               </div>
                             ))}
@@ -1107,8 +1342,8 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                     <th className="py-3 px-3 text-right">Kalori GAR</th>
                     <th className="py-3 px-3 text-right">Moisture (TM)</th>
                     <th className="py-3 px-3 text-right">Susut SJ</th>
-                    <th className="py-3 px-3.5">Supplier Utama</th>
-                    <th className="py-3 px-3 text-center">Status</th>
+                    <th className="py-3 px-3.5 min-w-[210px]">Supplier Utama</th>
+                    <th className="py-3 px-3 text-center w-[116px]">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-blue-200/80">
@@ -1220,22 +1455,100 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                           )}
                         </td>
 
-                        {/* Supplier */}
-                        <td className="py-3 px-3.5 text-slate-900 font-semibold truncate max-w-[180px]">
-                          {row.primarySupplier}
-                        </td>
+                        {/* Supplier Utama & Status Kuota PO per Vendor (sejajar per nama vendor) */}
+                        <td colSpan={2} className="p-0 align-top min-w-[326px]">
+                          {row.vendors.length > 0 ? (
+                            <div className="divide-y divide-blue-200/60">
+                              {row.vendors.map((vendor) => {
+                                const poInfoText =
+                                  vendor.poNumbers.length > 0
+                                    ? `PO: ${vendor.poNumbers.join(', ')}`
+                                    : '';
+                                const quotaTooltip = row.isPeriodPast
+                                  ? `${vendor.vendorName} — Periode ${row.label} sudah lewat (CLOSE)${poInfoText ? ` · ${poInfoText}` : ''}`
+                                  : vendor.quotaStatus === 'CLOSE'
+                                    ? `${vendor.vendorName} — Kuota PO sudah habis / Close (< 33.000 Kg)${poInfoText ? ` · ${poInfoText}` : ''}`
+                                    : vendor.quotaStatus === 'BERJALAN'
+                                      ? `${vendor.vendorName} — Periode berjalan · Kuota PO tersedia: ${vendor.remainingQuotaKg.toLocaleString('id-ID')} Kg${poInfoText ? ` · ${poInfoText}` : ''}`
+                                      : vendor.vendorName;
+                                return (
+                                  <div
+                                    key={vendor.vendorName}
+                                    title={quotaTooltip}
+                                    className="grid grid-cols-[minmax(200px,1fr)_116px] items-center"
+                                  >
+                                    {/* Kolom Nama Supplier Utama */}
+                                    <div className="py-2.5 px-3.5 min-w-0">
+                                      <div className="font-semibold text-slate-900 leading-snug">
+                                        {vendor.vendorName}
+                                      </div>
+                                      {(row.vendors.length > 1 || vendor.truckCount === 0) && (
+                                        <div className="text-[10px] font-mono-num text-slate-600 flex flex-wrap items-center gap-x-2 mt-0.5">
+                                          <span>
+                                            {vendor.truckCount > 0
+                                              ? `${vendor.truckCount} rit · ${vendor.nettoTons.toLocaleString('id-ID', {
+                                                  minimumFractionDigits: 2,
+                                                  maximumFractionDigits: 2,
+                                                })} T`
+                                              : `Jadwal PO: ${vendor.scheduledRits} rit`}
+                                          </span>
+                                          {vendor.poNumbers.length > 0 && vendor.truckCount === 0 && (
+                                            <span className="text-blue-800 font-semibold">
+                                              · {vendor.poNumbers.join(', ')}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
 
-                        {/* Status Badge */}
-                        <td className="py-3 px-3 text-center">
-                          <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide border shadow-xs ${
-                            isTargetAchieved
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                              : row.isCurrent
-                              ? 'badge-blue-vivid'
-                              : 'bg-amber-50 text-amber-800 border-amber-300'
-                          }`}>
-                            {isTargetAchieved ? 'TERCAPAI' : row.isCurrent ? 'BERJALAN' : 'EVALUASI'}
-                          </span>
+                                    {/* Kolom Status per Vendor (CLOSE / BERJALAN) */}
+                                    <div className="py-2.5 px-3 flex items-center justify-center">
+                                      {vendor.quotaStatus ? (
+                                        <span
+                                          className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide border shadow-xs whitespace-nowrap ${
+                                            vendor.quotaStatus === 'CLOSE'
+                                              ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                              : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                          }`}
+                                        >
+                                          {vendor.quotaStatus === 'CLOSE' ? 'CLOSE' : 'BERJALAN'}
+                                        </span>
+                                      ) : (
+                                        <span
+                                          className={`inline-flex items-center justify-center px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide border shadow-xs whitespace-nowrap ${
+                                            isTargetAchieved
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                              : row.isCurrent
+                                                ? 'badge-blue-vivid'
+                                                : 'bg-amber-50 text-amber-800 border-amber-300'
+                                          }`}
+                                        >
+                                          {isTargetAchieved ? 'TERCAPAI' : row.isCurrent ? 'BERJALAN' : 'EVALUASI'}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-[minmax(200px,1fr)_116px] items-center">
+                              <div className="py-3 px-3.5 text-slate-400 font-normal">-</div>
+                              <div className="py-3 px-3 flex items-center justify-center">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wide border shadow-xs ${
+                                    isTargetAchieved
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                      : row.isCurrent
+                                        ? 'badge-blue-vivid'
+                                        : 'bg-amber-50 text-amber-800 border-amber-300'
+                                  }`}
+                                >
+                                  {isTargetAchieved ? 'TERCAPAI' : row.isCurrent ? 'BERJALAN' : 'EVALUASI'}
+                                </span>
+                              </div>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );

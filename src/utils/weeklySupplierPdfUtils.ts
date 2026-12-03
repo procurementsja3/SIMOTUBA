@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { CoalTransaction, PurchaseOrder } from '../types/coal';
 import { calculateDuration } from './timeUtils';
+import { formatDisplayTicketNumber } from './ticketUtils';
 
 export interface WeeklyTxDetail {
   id: string;
@@ -395,7 +396,7 @@ export function buildWeeklySupplierBreakdown(
       dateLabel,
       shortDateLabel,
       dayRitIndex: 0,
-      ticketNumber: tx.ticketNumber || '-',
+      ticketNumber: formatDisplayTicketNumber(tx.ticketNumber) || '-',
       plateNumber: plate,
       poNumber,
       suratJalanNo: tx.suratJalanNumber || '-',
@@ -412,7 +413,7 @@ export function buildWeeklySupplierBreakdown(
   const suppliers: SupplierWeeklySummaryRow[] = Array.from(supplierMap.values())
     .map((sup) => {
       const weeks: SupplierWeekBreakdown[] = Array.from(sup.weekMap.values())
-        .sort((a, b) => a.weekKey.localeCompare(b.weekKey))
+        .sort((a, b) => b.weekKey.localeCompare(a.weekKey))
         .map((wk) => {
           const dailyRows: WeeklyDateBreakdownItem[] = Array.from(wk.dayMap.values())
             .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
@@ -487,7 +488,7 @@ export function buildWeeklySupplierBreakdown(
   const grandAvgTonsPerRit = grandTotalRits > 0 ? grandTotalTons / grandTotalRits : 0;
 
   const allWeeks = Array.from(allWeeksMap.values()).sort((a, b) =>
-    a.weekKey.localeCompare(b.weekKey)
+    b.weekKey.localeCompare(a.weekKey)
   );
 
   return {
