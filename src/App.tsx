@@ -1523,7 +1523,7 @@ export default function App() {
       'UPDATE_SCHEDULE',
       'SCHEDULE',
       stampedSch.id,
-      `Revisi jadwal ${stampedSch.id} (PO ${stampedSch.poNumber}) · Status: ${stampedSch.status}`
+      `Revisi jadwal ${stampedSch.id} (PO ${stampedSch.poNumber} · ${stampedSch.supplierName}) · Status: ${stampedSch.status}`
     );
 
     storageService.markLocalUpserts('schedule', [stampedSch.id]);
@@ -1537,11 +1537,11 @@ export default function App() {
       () => storageService.markCloudUpsertsAcked('schedule', [stampedSch.id])
     );
 
-    showToast(`Jadwal ${stampedSch.id} (PO ${stampedSch.poNumber}) berhasil direvisi!`);
+    showToast(`Jadwal ${stampedSch.id} (${stampedSch.supplierName} · PO ${stampedSch.poNumber}) berhasil direvisi!`);
 
     promptSheetMutation({
       title: `Perbarui Jadwal ${stampedSch.id} di Google Sheets?`,
-      description: `Revisi jadwal PO ${stampedSch.poNumber} (Status: ${stampedSch.status}) akan diperbarui pada tab JADWAL_KEDATANGAN.`,
+      description: `Revisi jadwal ${stampedSch.supplierName} · PO ${stampedSch.poNumber} (Status: ${stampedSch.status}) akan diperbarui pada tab JADWAL_KEDATANGAN.`,
       affectedTabs: [SHEET_TABS.SCHEDULES, SHEET_TABS.AUDIT],
       nextPos: purchaseOrders,
       nextSchs: updatedSchedules,

@@ -307,12 +307,14 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   // State for Revising / Editing an existing schedule
   const [editingSchedule, setEditingSchedule] = useState<ArrivalSchedule | null>(null);
   const [editScheduleData, setEditScheduleData] = useState<{
+    poId: string;
     etaDateTime: string;
     estimatedTonnage: string | number;
     estimatedTruckCount: string | number;
     status: ArrivalSchedule['status'];
     remarks: string;
   }>({
+    poId: '',
     etaDateTime: '',
     estimatedTonnage: '',
     estimatedTruckCount: 1,
@@ -367,10 +369,17 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     po ? Math.max(0, Number(po.targetTonnage || 0) - Number(po.receivedTonnage || 0)) : 0;
 
   // Hitung total jadwal aktif yang sudah tersimpan (belum selesai timbang/dibatalkan) agar tidak terjadi double-deduction
-  const getPoPendingScheduledStats = (po?: PurchaseOrder | null) => {
+  const getPoPendingScheduledStats = (
+    po?: PurchaseOrder | null,
+    excludeScheduleId?: string
+  ) => {
     if (!po) return { pendingCount: 0, pendingKg: 0 };
     const poSchs = schedules.filter(
-      (s) => s.poId === po.id && s.status !== 'CANCELLED' && s.status !== 'REJECTED'
+      (s) =>
+        s.poId === po.id &&
+        s.id !== excludeScheduleId &&
+        s.status !== 'CANCELLED' &&
+        s.status !== 'REJECTED'
     );
     const completedSchIds = new Set<string>();
     poSchs.forEach((s) => {
@@ -407,10 +416,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   };
 
   // Sisa kuota siap dijadwalkan sebelum pengurangan draf input saat ini
-  const getPoBaseAvailableKg = (po?: PurchaseOrder | null) => {
+  const getPoBaseAvailableKg = (po?: PurchaseOrder | null, excludeScheduleId?: string) => {
     if (!po) return 0;
     const actualRem = getPoRemainingQuotaKg(po);
-    const { pendingKg } = getPoPendingScheduledStats(po);
+    const { pendingKg } = getPoPendingScheduledStats(po, excludeScheduleId);
     return Math.max(0, actualRem - pendingKg);
   };
 
@@ -1651,11 +1660,50 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     );
   };
 
+  // Daftar PO & Vendor yang masih memiliki kuota PO tersedia untuk opsi revisi jadwal
+  const getEligibleEditPoOptions = (targetSchedule: ArrivalSchedule) => {
+    return purchaseOrders
+      .filter((po) => po.status === 'ACTIVE')
+      .map((po) => {
+        const actualRemKg = getPoRemainingQuotaKg(po);
+        const availKg = getPoBaseAvailableKg(po, targetSchedule.id);
+        const countExcludingSelf = schedules.filter(
+          (s) => s.poId === po.id && s.id !== targetSchedule.id
+        ).length;
+        const estRits = Math.floor(availKg / STANDARD_RIT_KG);
+        return {
+          po,
+          actualRemKg,
+          availKg,
+          countExcludingSelf,
+          estRits,
+        };
+      })
+      .filter(
+        (item) =>
+          item.actualRemKg >= MIN_PO_REMAINING_FOR_SCHEDULE_KG &&
+          item.availKg >= MIN_PO_REMAINING_FOR_SCHEDULE_KG &&
+          item.countExcludingSelf < MAX_SCHEDULES_PER_PO
+      )
+      .sort((a, b) => {
+        const supCmp = a.po.supplierName.localeCompare(b.po.supplierName, 'id-ID');
+        if (supCmp !== 0) return supCmp;
+        return a.po.poNumber.localeCompare(b.po.poNumber, 'id-ID');
+      });
+  };
+
   // Open Edit / Revisi Modal for existing schedule
   const handleOpenEditSchedule = (sch: ArrivalSchedule) => {
     setEditError(null);
     setEditingSchedule(sch);
+    const matchedCurrentPo = purchaseOrders.find(
+      (p) =>
+        p.id === sch.poId ||
+        (Boolean(sch.poNumber) &&
+          p.poNumber.trim().toUpperCase() === sch.poNumber.trim().toUpperCase())
+    );
     setEditScheduleData({
+      poId: matchedCurrentPo?.id || sch.poId || '',
       etaDateTime: sch.etaDateTime ? sch.etaDateTime.slice(0, 10) : new Date().toISOString().slice(0, 10),
       estimatedTonnage: sch.estimatedTonnage,
       estimatedTruckCount: sch.estimatedTruckCount || 1,
@@ -1670,15 +1718,56 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     if (!editingSchedule) return;
     setEditError(null);
 
-    if (!editScheduleData.estimatedTonnage || Number(editScheduleData.estimatedTonnage) <= 0) {
+    const nextWeightKg = Number(editScheduleData.estimatedTonnage);
+    if (!editScheduleData.estimatedTonnage || nextWeightKg <= 0) {
       setEditError('Mohon isi Estimasi Berat Muatan (Kg) yang valid (> 0).');
       return;
     }
 
+    const matchedCurrentPo = purchaseOrders.find(
+      (p) =>
+        p.id === editingSchedule.poId ||
+        (Boolean(editingSchedule.poNumber) &&
+          p.poNumber.trim().toUpperCase() === editingSchedule.poNumber.trim().toUpperCase())
+    );
+    const currentCanonicalPoId = matchedCurrentPo?.id || editingSchedule.poId;
+    const isChangingPo = Boolean(
+      editScheduleData.poId && editScheduleData.poId !== currentCanonicalPoId
+    );
+    const selectedTargetPo = purchaseOrders.find((p) => p.id === editScheduleData.poId);
+
+    if (isChangingPo) {
+      if (!selectedTargetPo || selectedTargetPo.status !== 'ACTIVE') {
+        setEditError('Vendor / PO tujuan tidak ditemukan atau sudah tidak aktif.');
+        return;
+      }
+      const actualRemKg = getPoRemainingQuotaKg(selectedTargetPo);
+      const availKg = getPoBaseAvailableKg(selectedTargetPo, editingSchedule.id);
+      if (
+        actualRemKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG ||
+        availKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG
+      ) {
+        setEditError(
+          `Vendor ${selectedTargetPo.supplierName} (PO ${selectedTargetPo.poNumber}) tidak memiliki kuota PO yang cukup untuk menerima jadwal ini.`
+        );
+        return;
+      }
+      if (nextWeightKg > availKg) {
+        setEditError(
+          `Estimasi berat muatan (${nextWeightKg.toLocaleString('id-ID')} Kg) melebihi sisa kuota PO ${selectedTargetPo.poNumber} (${selectedTargetPo.supplierName}) yang tersedia (${availKg.toLocaleString('id-ID')} Kg).`
+        );
+        return;
+      }
+    }
+
+    const resolvedPo = isChangingPo ? selectedTargetPo : matchedCurrentPo;
     const updated: ArrivalSchedule = {
       ...editingSchedule,
+      poId: resolvedPo ? resolvedPo.id : editingSchedule.poId,
+      poNumber: resolvedPo ? resolvedPo.poNumber : editingSchedule.poNumber,
+      supplierName: resolvedPo ? resolvedPo.supplierName : editingSchedule.supplierName,
       etaDateTime: editScheduleData.etaDateTime,
-      estimatedTonnage: Number(editScheduleData.estimatedTonnage),
+      estimatedTonnage: nextWeightKg,
       estimatedTruckCount: Number(editScheduleData.estimatedTruckCount) || 1,
       status: editScheduleData.status,
       remarks: editScheduleData.remarks.trim(),
@@ -3755,27 +3844,124 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                 </span>
               </div>
 
-              {/* Readonly Info */}
-              <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 text-xs sm:text-sm grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <span className="text-slate-400 block text-xs">Nomor PO:</span>
-                  <span className="font-bold text-amber-400 font-mono-num text-sm sm:text-base">{editingSchedule.poNumber}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-xs">Supplier:</span>
-                  {(() => {
-                    const supplierColor = getSupplierColor(editingSchedule.supplierName);
-                    return (
-                      <span
-                        className={`inline-flex items-center gap-1.5 mt-0.5 px-2 py-0.5 rounded-md border font-bold text-xs sm:text-sm max-w-full ${supplierColor.tableBadge}`}
+              {/* Info PO & Revisi Vendor (Hanya Vendor dengan Sisa Kuota PO) */}
+              {(() => {
+                const eligibleEditPos = getEligibleEditPoOptions(editingSchedule);
+                const selectedEditPoOption = eligibleEditPos.find(
+                  (item) => item.po.id === editScheduleData.poId
+                );
+                const selectedEditPo =
+                  selectedEditPoOption?.po ||
+                  purchaseOrders.find((p) => p.id === editScheduleData.poId);
+                const activePoNumberDisplay =
+                  selectedEditPo?.poNumber || editingSchedule.poNumber;
+                const activeSupplierDisplay =
+                  selectedEditPo?.supplierName || editingSchedule.supplierName;
+                const supplierColor = getSupplierColor(activeSupplierDisplay);
+                const matchedCurrentPo = purchaseOrders.find(
+                  (p) =>
+                    p.id === editingSchedule.poId ||
+                    (Boolean(editingSchedule.poNumber) &&
+                      p.poNumber.trim().toUpperCase() ===
+                        editingSchedule.poNumber.trim().toUpperCase())
+                );
+                const currentCanonicalPoId =
+                  matchedCurrentPo?.id || editingSchedule.poId;
+                const isCurrentPoEligible = eligibleEditPos.some(
+                  (item) => item.po.id === currentCanonicalPoId
+                );
+                const isPoChanged = Boolean(
+                  selectedEditPo && selectedEditPo.id !== currentCanonicalPoId
+                );
+                const isEditPoLockedByProgress =
+                  Boolean(getLinkedTransaction(editingSchedule)) ||
+                  OPERATIONAL_PROGRESS_STATUSES.has(
+                    getEffectiveScheduleStatus(editingSchedule)
+                  );
+
+                return (
+                  <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800 text-xs sm:text-sm space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <span className="text-slate-400 block text-xs">Nomor PO:</span>
+                        <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                          <span className="font-bold text-amber-400 font-mono-num text-sm sm:text-base">
+                            {activePoNumberDisplay}
+                          </span>
+                          {selectedEditPoOption && (
+                            <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold font-mono-num">
+                              Sisa Kuota: {selectedEditPoOption.availKg.toLocaleString('id-ID')} Kg
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-xs">Supplier:</span>
+                        <span
+                          className={`inline-flex items-center gap-1.5 mt-0.5 px-2 py-0.5 rounded-md border font-bold text-xs sm:text-sm max-w-full ${supplierColor.tableBadge}`}
+                        >
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${supplierColor.dot}`} />
+                          <span className="truncate">{activeSupplierDisplay}</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-slate-200 space-y-1.5">
+                      <label
+                        htmlFor="edit-schedule-vendor-select"
+                        className="block text-xs font-semibold text-slate-700"
                       >
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${supplierColor.dot}`} />
-                        <span className="truncate">{editingSchedule.supplierName}</span>
-                      </span>
-                    );
-                  })()}
-                </div>
-              </div>
+                        Revisi Nama Vendor / PO (Hanya Vendor yang Masih Memiliki Kuota PO)
+                      </label>
+                      {isEditPoLockedByProgress ? (
+                        <div className="px-3 py-2 rounded-lg bg-slate-100 border border-slate-300 text-xs text-slate-600 font-medium">
+                          Vendor &amp; PO terkunci karena jadwal ini sudah masuk proses check-in / operasional timbangan.
+                        </div>
+                      ) : (
+                        <>
+                          <select
+                            id="edit-schedule-vendor-select"
+                            value={editScheduleData.poId}
+                            onChange={(e) => {
+                              setEditError(null);
+                              setEditScheduleData({
+                                ...editScheduleData,
+                                poId: e.target.value,
+                              });
+                            }}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:border-amber-500 cursor-pointer"
+                          >
+                            {!isCurrentPoEligible && (
+                              <option value={currentCanonicalPoId}>
+                                [Pertahankan Data Saat Ini · Kuota PO Habis] {editingSchedule.supplierName} — PO {editingSchedule.poNumber}
+                              </option>
+                            )}
+                            {eligibleEditPos.map((item) => (
+                              <option key={item.po.id} value={item.po.id}>
+                                {item.po.supplierName} — PO {item.po.poNumber} (Sisa Kuota: {item.availKg.toLocaleString('id-ID')} Kg · Est. {item.estRits} Rit)
+                              </option>
+                            ))}
+                          </select>
+
+                          {eligibleEditPos.length === 0 ? (
+                            <p className="text-[11px] font-medium text-amber-700">
+                              Tidak ada vendor yang masih memiliki sisa kuota PO tersedia (&ge; 33.000 Kg).
+                            </p>
+                          ) : isPoChanged && selectedEditPo ? (
+                            <p className="text-[11px] font-semibold text-blue-700">
+                              Vendor &amp; PO akan direvisi dari <strong>{editingSchedule.supplierName}</strong> ({editingSchedule.poNumber}) ke <strong>{selectedEditPo.supplierName}</strong> ({selectedEditPo.poNumber}).
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-slate-500">
+                              Hanya menampilkan {eligibleEditPos.length} vendor/PO yang masih memiliki sisa kuota PO. Vendor yang kuotanya sudah habis tidak dimasukkan ke pilihan.
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Editable Fields */}
               <div className="space-y-4">
