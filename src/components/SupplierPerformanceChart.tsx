@@ -670,7 +670,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
 
   const periodSuffixLabel =
     periodType === 'MINGGUAN'
-      ? 'Per Minggu'
+      ? 'Periode'
       : periodType === 'BULANAN'
         ? 'Per Bulan'
         : 'Per Tahun';
