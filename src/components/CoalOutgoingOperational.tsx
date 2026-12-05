@@ -1255,7 +1255,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   return (
     <div className="space-y-6">
       {/* Top Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-300 rounded-xl p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-4 bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-5 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.14),0_4px_8px_-2px_rgba(15,23,42,0.07),inset_0_1px_0_rgba(255,255,255,0.95)]">
         <div>
           <h2 className="text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
             <Flame className="w-5 h-5 text-amber-600 shrink-0" />
@@ -1270,7 +1270,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           <button
             type="button"
             onClick={() => openAddModal()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg border-b-2 border-amber-700/70 transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Input Pengeluaran Batubara</span>
@@ -1279,7 +1279,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg border border-slate-300 transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-b from-white to-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg border border-slate-300 border-b-2 border-b-slate-300 transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5 text-emerald-700" />
             <span>Ekspor CSV / Excel</span>
@@ -1289,7 +1289,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <div className="flex items-center justify-between text-slate-600 text-xs font-semibold mb-1">
             <span>Pengeluaran Hari Ini</span>
             <Flame className="w-4 h-4 text-amber-600" />
@@ -1305,7 +1305,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           </div>
         </div>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <div className="flex items-center justify-between text-slate-600 text-xs font-semibold mb-1">
             <span>Total Pengeluaran Kumulatif</span>
             <TrendingDown className="w-4 h-4 text-rose-600" />
@@ -1321,7 +1321,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           </div>
         </div>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <div className="flex items-center justify-between text-slate-600 text-xs font-semibold mb-1">
             <span>Total Penerimaan Netto (Masuk)</span>
             <Scale className="w-4 h-4 text-emerald-600" />
@@ -1337,7 +1337,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           </div>
         </div>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <div className="flex items-center justify-between text-slate-600 text-xs font-semibold mb-1">
             <span>Estimasi Saldo Stok Batubara</span>
             <PackageCheck className="w-4 h-4 text-sky-600" />

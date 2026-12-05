@@ -993,36 +993,36 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
       {/* Top Welcome & KPI Metric Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-medium mb-1">
             <span>{kpiScope === 'TODAY' ? 'Tonase Netto Hari Ini' : 'Total Tonase Netto'}</span>
-            <Scale className="w-4 h-4 text-emerald-400" />
+            <Scale className="w-4 h-4 text-emerald-700 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl 2xl:text-3xl font-bold text-white font-mono-num">
+            <span className="text-2xl 2xl:text-3xl font-bold text-slate-900 font-mono-num">
               {totalTonsToday.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
-            <span className="text-xs font-semibold text-slate-400">Ton</span>
+            <span className="text-xs font-semibold text-slate-600">Ton</span>
           </div>
-          <div className="mt-2 text-[11px] text-slate-400">
-            Dari <span className="text-emerald-400 font-semibold font-mono-num">{completedToday.length}</span> armada ritase selesai
+          <div className="mt-2 text-[11px] text-slate-600">
+            Dari <span className="text-emerald-700 font-semibold font-mono-num">{completedToday.length}</span> armada ritase selesai
           </div>
         </div>
 
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-medium mb-1">
             <span>Qty Realisasi Penerimaan (Kg)</span>
-            <TrendingUp className="w-4 h-4 text-amber-500" />
+            <TrendingUp className="w-4 h-4 text-amber-600 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl 2xl:text-3xl font-bold text-amber-900 font-mono-num">
+            <span className="text-2xl 2xl:text-3xl font-bold text-slate-900 font-mono-num">
               {totalKgRealized.toLocaleString('id-ID')}
             </span>
-            <span className="text-xs font-semibold text-slate-500">Kg</span>
+            <span className="text-xs font-semibold text-slate-600">Kg</span>
           </div>
-          <div className="mt-2 text-[11px] text-slate-500">
+          <div className="mt-2 text-[11px] text-slate-600">
             {completedToday.length > 0 ? (
-              <span>Setara <strong className="text-slate-800 font-mono-num font-bold">{(totalKgRealized / 1000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton</strong> ({completedToday.length} armada)</span>
+              <span>Setara <strong className="text-slate-900 font-mono-num font-bold">{(totalKgRealized / 1000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton</strong> ({completedToday.length} armada)</span>
             ) : (
               <span>Belum ada armada selesai ditimbang</span>
             )}
@@ -1040,21 +1040,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             }
           }}
           title="Klik untuk melihat rincian Operasional Pengeluaran Batubara"
-          className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-sm hover:border-amber-400 transition-colors cursor-pointer"
+          className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] active:translate-y-0 transition-all duration-200 cursor-pointer"
         >
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-medium mb-1">
             <span>{kpiScope === 'TODAY' ? 'Pengeluaran Hari Ini' : 'Total Pengeluaran'}</span>
-            <TrendingDown className="w-4 h-4 text-rose-400" />
+            <TrendingDown className="w-4 h-4 text-rose-700 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl 2xl:text-3xl font-bold text-rose-400 font-mono-num">
+            <span className="text-2xl 2xl:text-3xl font-bold text-rose-700 font-mono-num">
               {outgoingStats.scopedTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </span>
-            <span className="text-xs font-semibold text-slate-400">Ton</span>
+            <span className="text-xs font-semibold text-slate-600">Ton</span>
           </div>
-          <div className="mt-2 text-[11px] text-slate-400 space-y-0.5">
+          <div className="mt-2 text-[11px] text-slate-600 space-y-0.5">
             <div className="font-mono-num">
-              {outgoingStats.scopedKg.toLocaleString('id-ID')} Kg · <strong className="text-slate-800 font-bold">{outgoingStats.scopedCount}</strong> catatan
+              {outgoingStats.scopedKg.toLocaleString('id-ID')} Kg · <strong className="text-slate-900 font-bold">{outgoingStats.scopedCount}</strong> catatan
             </div>
             <div>
               {kpiScope === 'TODAY'
@@ -1082,10 +1082,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 }
               }}
               title="Klik untuk melihat rincian penerimaan & pengeluaran stok batubara"
-              className={`rounded-xl p-4 transition-all cursor-pointer ${
+              className={`rounded-xl p-4 transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
                 isSaldoAtOrBelowMin
-                  ? 'bg-red-200 border-2 border-red-500 shadow-md shadow-red-200/90 hover:border-red-600'
-                  : 'bg-lime-200/85 border-2 border-lime-500 shadow-sm shadow-lime-200/80 hover:border-lime-600'
+                  ? 'bg-gradient-to-b from-red-100 via-red-200/95 to-red-300/80 border-2 border-red-500 border-b-[4px] border-b-red-600 shadow-[0_10px_22px_-6px_rgba(220,38,38,0.32),0_4px_8px_-2px_rgba(220,38,38,0.18),inset_0_1px_0_rgba(255,255,255,0.75)] hover:border-red-600 hover:shadow-[0_14px_26px_-6px_rgba(220,38,38,0.38),0_6px_10px_-3px_rgba(220,38,38,0.22)]'
+                  : 'bg-gradient-to-b from-lime-100 via-lime-200/90 to-lime-300/80 border-2 border-lime-500 border-b-[4px] border-b-lime-600 shadow-[0_10px_22px_-6px_rgba(101,163,13,0.32),0_4px_8px_-2px_rgba(101,163,13,0.18),inset_0_1px_0_rgba(255,255,255,0.8)] hover:border-lime-600 hover:shadow-[0_14px_26px_-6px_rgba(101,163,13,0.38),0_6px_10px_-3px_rgba(101,163,13,0.22)]'
               }`}
             >
               <div
@@ -1175,19 +1175,19 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           );
         })()}
 
-        <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400 text-xs mb-1">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
+          <div className="flex items-center justify-between text-slate-600 text-xs font-medium mb-1">
             <span>Armada Aktif di Terminal</span>
-            <Truck className="w-4 h-4 text-sky-400" />
+            <Truck className="w-4 h-4 text-blue-700 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl 2xl:text-3xl font-bold text-sky-400 font-mono-num">
+            <span className="text-2xl 2xl:text-3xl font-bold text-blue-700 font-mono-num">
               {activeTrucksInside.length}
             </span>
-            <span className="text-xs font-semibold text-slate-400">Truk Sedang Proses</span>
+            <span className="text-xs font-semibold text-slate-700">Truk Sedang Proses</span>
           </div>
-          <div className="mt-2 text-[11px] text-slate-400">
-            <span className="text-amber-400 font-semibold font-mono-num">{scheduledCount}</span> armada dalam perjalanan (ETA)
+          <div className="mt-2 text-[11px] text-slate-600">
+            <span className="text-amber-800 font-semibold font-mono-num">{scheduledCount}</span> armada dalam perjalanan (ETA)
           </div>
         </div>
 
@@ -1202,15 +1202,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             }
           }}
           title="Klik untuk melihat detail PO yang masih aktif atau memiliki kiriman on progress"
-          className={`bg-white border rounded-xl p-4 shadow-sm transition-all cursor-pointer select-none ${
+          className={`bg-gradient-to-b from-white via-white to-slate-50/90 border border-b-[4px] rounded-xl p-4 transition-all duration-200 cursor-pointer select-none hover:-translate-y-0.5 active:translate-y-0 ${
             isActivePoDetailOpen
-              ? 'border-amber-500 ring-2 ring-amber-200/80'
-              : 'border-slate-300 hover:border-amber-400'
+              ? 'border-amber-500 border-b-amber-600 ring-2 ring-amber-200/80 shadow-[0_12px_24px_-6px_rgba(217,119,6,0.24),0_4px_8px_-2px_rgba(217,119,6,0.12),inset_0_1px_0_rgba(255,255,255,0.95)]'
+              : 'border-slate-300/90 border-b-slate-300 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)]'
           }`}
         >
           <div className="flex items-center justify-between gap-1 mb-1">
             <span className="text-[11px] text-slate-600 font-medium">Total PO</span>
-            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shadow-2xs">
               <span>{isActivePoDetailOpen ? 'Tutup Detail' : 'Detail PO'}</span>
               {isActivePoDetailOpen ? (
                 <ChevronUp className="w-3 h-3" />
@@ -1642,9 +1642,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         )}
 
         {/* 4 Key Endurance Metrics */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* Metric 1: Days of Supply */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+          <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-3.5 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
             <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
               <span>Estimasi Bertahan</span>
               <Clock className="w-3.5 h-3.5 text-amber-600" />
@@ -1691,7 +1691,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           </div>
 
           {/* Metric 2: Average Daily Usage */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+          <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-3.5 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
             <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
               <span>Rata-Rata Pemakaian</span>
               <Activity className="w-3.5 h-3.5 text-sky-600" />
@@ -1739,10 +1739,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
             return (
               <div
-                className={`rounded-xl p-3.5 transition-all ${
+                className={`rounded-xl p-3.5 transition-all duration-200 hover:-translate-y-0.5 ${
                   isAtOrBelowMinStock
-                    ? 'bg-red-200 border-2 border-red-500 shadow-md shadow-red-200/90'
-                    : 'bg-lime-200/85 border-2 border-lime-500 shadow-sm shadow-lime-200/80'
+                    ? 'bg-gradient-to-b from-red-100 via-red-200/95 to-red-300/80 border-2 border-red-500 border-b-[4px] border-b-red-600 shadow-[0_10px_22px_-6px_rgba(220,38,38,0.32),0_4px_8px_-2px_rgba(220,38,38,0.18),inset_0_1px_0_rgba(255,255,255,0.75)] hover:border-red-600 hover:shadow-[0_14px_26px_-6px_rgba(220,38,38,0.38),0_6px_10px_-3px_rgba(220,38,38,0.22)]'
+                    : 'bg-gradient-to-b from-lime-100 via-lime-200/90 to-lime-300/80 border-2 border-lime-500 border-b-[4px] border-b-lime-600 shadow-[0_10px_22px_-6px_rgba(101,163,13,0.32),0_4px_8px_-2px_rgba(101,163,13,0.18),inset_0_1px_0_rgba(255,255,255,0.8)] hover:border-lime-600 hover:shadow-[0_14px_26px_-6px_rgba(101,163,13,0.38),0_6px_10px_-3px_rgba(101,163,13,0.22)]'
                 }`}
               >
                 <div
@@ -1765,7 +1765,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                     <span>Stok vs Batas Min</span>
                   </span>
                   <span
-                    className={`font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${
+                    className={`font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded border shadow-2xs whitespace-nowrap shrink-0 ${
                       isAtOrBelowMinStock
                         ? 'bg-white/90 text-red-900 border-red-400'
                         : 'bg-white/90 text-lime-900 border-lime-400'
@@ -1839,7 +1839,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           })()}
 
           {/* Metric 4: Active PO Buffer Projection */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+          <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-3.5 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
             <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1">
               <span>Sisa Kuota PO Aktif</span>
               <Warehouse className="w-3.5 h-3.5 text-amber-600" />
@@ -1981,7 +1981,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           {/* Rincian Daftar Jadwal yang Belum Check-in di Pos Security */}
           {isAlertExpanded && (
             <div className="pt-2 border-t border-amber-200/80 space-y-2.5">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                 {overdueDeliveryAlerts.map((sch) => {
                   const ritColorSlot = ((sch.dailyRitIndex - 1) % 3) + 1;
                   const ritBadgeClass =
@@ -1994,7 +1994,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   return (
                   <div
                     key={sch.id}
-                    className="p-3 bg-white border border-amber-300 rounded-lg shadow-xs space-y-2 hover:border-amber-400 transition-all"
+                    className={`p-3.5 rounded-xl border border-b-[4px] space-y-2 hover:-translate-y-0.5 transition-all duration-200 ${
+                      sch.isOverdue
+                        ? 'bg-gradient-to-b from-white via-white to-rose-50/50 border-rose-300 border-b-rose-400 shadow-[0_10px_22px_-6px_rgba(225,29,72,0.18),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-rose-400 hover:border-b-rose-500 hover:shadow-[0_14px_26px_-6px_rgba(225,29,72,0.24),0_6px_10px_-3px_rgba(15,23,42,0.1)]'
+                        : 'bg-gradient-to-b from-white via-white to-amber-50/45 border-amber-300 border-b-amber-400 shadow-[0_10px_22px_-6px_rgba(217,119,6,0.18),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_14px_26px_-6px_rgba(217,119,6,0.24),0_6px_10px_-3px_rgba(15,23,42,0.1)]'
+                    }`}
                   >
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-1.5">
@@ -2068,7 +2072,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                             onNavigate('security');
                           }
                         }}
-                        className="w-full py-1.5 px-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded flex items-center justify-center gap-1 shadow-xs cursor-pointer transition-colors"
+                        className="w-full py-1.5 px-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg flex items-center justify-center gap-1 border-b-2 border-amber-700/70 shadow-xs cursor-pointer transition-colors"
                         title="Langsung Check-In armada ini di Pos Security"
                       >
                         <ShieldCheck className="w-3.5 h-3.5" />
@@ -2223,9 +2227,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         <div className="p-5 space-y-4">
           {/* 4 Kartu Ringkasan Outstanding PO vs Netto Aktual — Nuansa Coklat Muda Kopi Degradasi */}
           {poOutstandingToleranceList.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
               {/* KPI 1: Total QTY PO */}
-              <div className="po-coffee-kpi-latte px-4 py-3 rounded-xl border shadow-2xs flex flex-col justify-between">
+              <div className="po-coffee-kpi-latte px-4 py-3.5 rounded-xl border flex flex-col justify-between">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10.5px] font-bold uppercase tracking-wide text-[#6b4426]">
                     Total QTY PO Keseluruhan
@@ -2249,7 +2253,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               </div>
 
               {/* KPI 2: Total Netto Timbang Aktual */}
-              <div className="po-coffee-kpi-netto px-4 py-3 rounded-xl border shadow-2xs flex flex-col justify-between">
+              <div className="po-coffee-kpi-netto px-4 py-3.5 rounded-xl border flex flex-col justify-between">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10.5px] font-bold uppercase tracking-wide text-emerald-800">
                     Total Netto Timbang Aktual
@@ -2282,7 +2286,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
               {/* KPI 3: Sisa Outstanding PO */}
               <div
-                className="po-coffee-kpi-caramel px-4 py-3 rounded-xl border shadow-2xs flex flex-col justify-between"
+                className="po-coffee-kpi-caramel px-4 py-3.5 rounded-xl border flex flex-col justify-between"
                 title="Hanya menjumlahkan sisa PO dengan nominal minimal 33.000 Kg (33 Ton / 1 Rit)"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -2318,9 +2322,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
               {/* KPI 4: Status Toleransi PO (±5%) */}
               <div
-                className={`px-4 py-3 rounded-xl border shadow-2xs flex flex-col justify-between ${
+                className={`px-4 py-3.5 rounded-xl border flex flex-col justify-between ${
                   poToleranceStats.over5Count > 0
-                    ? 'bg-gradient-to-br from-[#fffaf5] via-rose-50/70 to-rose-100/80 border-rose-300'
+                    ? 'bg-gradient-to-b from-[#fffaf5] via-rose-50/80 to-rose-100/90 border-rose-300 border-b-[4px] border-b-rose-400 shadow-[0_10px_22px_-6px_rgba(225,29,72,0.18),0_4px_8px_-2px_rgba(15,23,42,0.07),inset_0_1px_0_rgba(255,255,255,0.9)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(225,29,72,0.24),0_6px_10px_-3px_rgba(15,23,42,0.1)] transition-all duration-200'
                     : 'po-coffee-kpi-mocha'
                 }`}
               >
@@ -2339,13 +2343,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2 mt-1.5 font-mono-num">
-                  <div className="rounded-lg bg-emerald-50/85 border border-emerald-200/80 px-2.5 py-1">
+                  <div className="rounded-lg bg-gradient-to-b from-white to-emerald-50/90 border border-emerald-200/90 border-b-2 border-b-emerald-300 px-2.5 py-1.5 shadow-2xs">
                     <div className="text-base font-black text-emerald-800 leading-tight">
                       {poToleranceStats.within5Count}
                     </div>
                     <div className="text-[10px] font-bold text-emerald-700">PO Aman (±5%)</div>
                   </div>
-                  <div className="rounded-lg bg-rose-50/85 border border-rose-200/80 px-2.5 py-1">
+                  <div className="rounded-lg bg-gradient-to-b from-white to-rose-50/90 border border-rose-200/90 border-b-2 border-b-rose-300 px-2.5 py-1.5 shadow-2xs">
                     <div className="text-base font-black text-rose-800 leading-tight">
                       {poToleranceStats.over5Count}
                     </div>
@@ -3025,14 +3029,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs font-mono-num">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5 text-xs font-mono-num">
             {/* Total Siklus (Solid Enterprise KPI Panel) */}
-            <div className="p-3 bg-amber-500/10 border border-amber-500/40 rounded-lg shadow-xs">
-              <span className="text-[10px] text-slate-600 font-sans block uppercase font-bold">Total Waktu Siklus</span>
-              <div className="text-lg font-black text-amber-800 mt-0.5">
+            <div className="p-3.5 bg-gradient-to-b from-amber-50 via-amber-100/90 to-amber-200/75 border border-amber-400 border-b-[4px] border-b-amber-500 rounded-xl shadow-[0_10px_22px_-6px_rgba(217,119,6,0.24),0_4px_8px_-2px_rgba(217,119,6,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(217,119,6,0.3),0_6px_10px_-3px_rgba(217,119,6,0.16),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
+              <span className="text-[10px] text-amber-950 font-sans block uppercase font-bold">Total Waktu Siklus</span>
+              <div className="text-lg font-black text-amber-900 mt-0.5">
                 {formatMinutesBadge(subProcessAverages.avgTotalCycleMinutes)}
               </div>
-              <span className="text-[10px] text-slate-600 font-sans">
+              <span className="text-[10px] text-amber-900/90 font-sans">
                 {subProcessAverages.avgTotalCycleMinutes !== null
                   ? `Rata-rata ${subProcessAverages.avgTotalCycleMinutes} Menit`
                   : 'Rata-rata siklus'}
@@ -3040,7 +3044,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
 
             {/* Sub-Proses 1: Pos Security -> Timbang Masuk */}
-            <div className="p-3 bg-white border border-slate-300 rounded-lg">
+            <div className="p-3.5 bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
               <span className="text-[10px] text-slate-600 font-sans block uppercase font-semibold">1. Antre Timbang In</span>
               <div className="text-base font-bold text-slate-900 mt-0.5">
                 {formatMinutesBadge(subProcessAverages.avgGateInToWeighIn)}
@@ -3049,7 +3053,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
 
             {/* Sub-Proses 2: Timbang Masuk -> Bongkar Stockpile */}
-            <div className="p-3 bg-white border border-slate-300 rounded-lg">
+            <div className="p-3.5 bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
               <span className="text-[10px] text-slate-600 font-sans block uppercase font-semibold">2. Dumping Stockpile</span>
               <div className="text-base font-bold text-sky-800 mt-0.5">
                 {formatMinutesBadge(subProcessAverages.avgWeighInToUnloading)}
@@ -3058,7 +3062,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
 
             {/* Sub-Proses 3: Bongkar -> Timbang Keluar */}
-            <div className="p-3 bg-white border border-slate-300 rounded-lg">
+            <div className="p-3.5 bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
               <span className="text-[10px] text-slate-600 font-sans block uppercase font-semibold">3. Timbang Keluar (Tare)</span>
               <div className="text-base font-bold text-emerald-800 mt-0.5">
                 {formatMinutesBadge(subProcessAverages.avgUnloadingToWeighOut)}
@@ -3067,7 +3071,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
 
             {/* Sub-Proses 4: Timbang Keluar -> Gate Out */}
-            <div className="p-3 bg-white border border-slate-300 rounded-lg">
+            <div className="p-3.5 bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
               <span className="text-[10px] text-slate-600 font-sans block uppercase font-semibold">4. Checkout Gerbang</span>
               <div className="text-base font-bold text-rose-800 mt-0.5">
                 {formatMinutesBadge(subProcessAverages.avgWeighOutToGateOut)}

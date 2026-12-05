@@ -573,15 +573,15 @@ export const PoManagement: React.FC<PoManagementProps> = ({
             }
           }}
           title="Klik untuk melihat detail PO yang masih aktif atau memiliki kiriman on progress"
-          className={`bg-white border rounded-xl p-4 shadow-xs transition-all cursor-pointer select-none ${
+          className={`bg-gradient-to-b from-white via-white to-slate-50/90 border border-b-[4px] rounded-xl p-4 transition-all duration-200 cursor-pointer select-none hover:-translate-y-0.5 active:translate-y-0 ${
             isActivePoDetailOpen
-              ? 'border-amber-500 ring-2 ring-amber-200/80'
-              : 'border-slate-300 hover:border-amber-400'
+              ? 'border-amber-500 border-b-amber-600 ring-2 ring-amber-200/80 shadow-[0_12px_24px_-6px_rgba(217,119,6,0.24),0_4px_8px_-2px_rgba(217,119,6,0.12),inset_0_1px_0_rgba(255,255,255,0.95)]'
+              : 'border-slate-300/90 border-b-slate-300 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)]'
           }`}
         >
           <div className="flex items-center justify-between gap-1 mb-1">
             <span className="text-[11px] text-slate-600 font-medium">Total PO</span>
-            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shadow-2xs">
               <span>{isActivePoDetailOpen ? 'Tutup Detail' : 'Detail PO'}</span>
               {isActivePoDetailOpen ? (
                 <ChevronUp className="w-3 h-3" />
@@ -620,7 +620,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
           )}
         </div>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <span className="text-[11px] text-slate-600 block mb-1 font-medium">Total Qty PO</span>
           <div className="flex items-baseline justify-between">
             <span className="text-xl sm:text-2xl font-bold text-amber-800 font-mono-num">
@@ -630,7 +630,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs">
+        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <span className="text-[11px] text-slate-600 block mb-1 font-medium">Realisasi Diterima</span>
           <div className="flex items-baseline justify-between">
             <span className="text-xl sm:text-2xl font-bold text-emerald-800 font-mono-num">
@@ -643,7 +643,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
         </div>
 
         <div
-          className="bg-white border border-slate-300 rounded-xl p-4 shadow-xs"
+          className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200"
           title="Disamakan dengan Dashboard: hanya menjumlahkan sisa PO minimal 33.000 Kg (33 Ton / 1 Rit)"
         >
           <span className="text-[11px] text-slate-600 block mb-1 font-medium">Sisa Kuota Pengiriman</span>
