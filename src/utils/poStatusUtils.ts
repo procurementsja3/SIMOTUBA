@@ -15,7 +15,9 @@ export interface PoOperationalSummary {
   progressPct: number;
   isActivePo: boolean;
   isClosedByQuota: boolean;
-  isOnProcessPo: boolean;
+  isClosedByAllRitsDone: boolean;
+  isWaitProgressPo: boolean;
+  isOnProgressPo: boolean;
   displayStatus: string;
   hasOnProgressDelivery: boolean;
   isActiveOrOnProgress: boolean;
@@ -62,12 +64,9 @@ export function computePoOperationalSummary(
   });
 
   const completedScheduleIds = new Set<string>();
-  let onWayScheduleCount = 0;
   poSchedules.forEach((s) => {
     if (s.status === 'COMPLETED') {
       completedScheduleIds.add(s.id);
-    } else if (s.status === 'ON_WAY') {
-      onWayScheduleCount += 1;
     }
   });
 
@@ -106,20 +105,25 @@ export function computePoOperationalSummary(
   const remainingKg = Math.max(0, rawRemainingKg);
   const progressPct = targetQtyKg > 0 ? (actualNettoKg / targetQtyKg) * 100 : 0;
 
+  const isClosedByAllRitsDone =
+    po.status === 'ACTIVE' &&
+    totalScheduledRits > 0 &&
+    completedRits >= totalScheduledRits &&
+    inProgressTxCount === 0;
   const isClosedByQuota =
     po.status === 'CLOSED' ||
+    isClosedByAllRitsDone ||
     (po.status === 'ACTIVE' && targetQtyKg > 0 && rawRemainingKg < MIN_PO_OUTSTANDING_KG);
   const isActivePo = po.status === 'ACTIVE' && !isClosedByQuota;
-  const isScheduleRunning =
-    inProgressTxCount > 0 ||
-    onWayScheduleCount > 0 ||
-    (completedRits > 0 && remainingRits > 0);
-  const isOnProcessPo = isActivePo && isScheduleRunning;
+  const isOnProgressPo = isActivePo && progressPct > 0;
+  const isWaitProgressPo = isActivePo && progressPct <= 0;
   const displayStatus = isClosedByQuota
     ? 'Close PO'
-    : isOnProcessPo
-      ? 'On Proses'
-      : po.status;
+    : isOnProgressPo
+      ? 'On Progress'
+      : isWaitProgressPo
+        ? 'Wait Progress'
+        : po.status;
   const hasOnProgressDelivery = inProgressTxCount > 0 || pendingScheduleCount > 0;
   const isActiveOrOnProgress = isActivePo || hasOnProgressDelivery;
 
@@ -135,7 +139,9 @@ export function computePoOperationalSummary(
     progressPct,
     isActivePo,
     isClosedByQuota,
-    isOnProcessPo,
+    isClosedByAllRitsDone,
+    isWaitProgressPo,
+    isOnProgressPo,
     displayStatus,
     hasOnProgressDelivery,
     isActiveOrOnProgress,

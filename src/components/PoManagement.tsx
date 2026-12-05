@@ -307,12 +307,14 @@ export const PoManagement: React.FC<PoManagementProps> = ({
 
     // 9. Col Search: Status
     if (colSearchStatus) {
-      const { isClosedByQuota, isOnProcessPo } = getPoRitaseSummary(po);
+      const { isClosedByQuota, isWaitProgressPo, isOnProgressPo } = getPoRitaseSummary(po);
       const effectiveStatus = isClosedByQuota
         ? 'CLOSED'
-        : isOnProcessPo
-          ? 'ON_PROCESS'
-          : po.status;
+        : isOnProgressPo
+          ? 'ON_PROGRESS'
+          : isWaitProgressPo
+            ? 'WAIT_PROGRESS'
+            : po.status;
       if (effectiveStatus !== colSearchStatus) return false;
     }
 
@@ -753,11 +755,13 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                          item.isOnProcessPo
+                          item.isOnProgressPo
                             ? 'bg-sky-50 text-sky-800 border-sky-300'
-                            : item.isActivePo
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                              : 'bg-slate-100 text-slate-600 border-slate-300'
+                            : item.isWaitProgressPo
+                              ? 'bg-amber-50 text-amber-800 border-amber-300'
+                              : item.isActivePo
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                : 'bg-slate-100 text-slate-600 border-slate-300'
                         }`}
                       >
                         {item.displayStatus}
@@ -1076,8 +1080,8 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       className="w-full px-1.5 py-1 text-[11px] font-normal normal-case rounded border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs cursor-pointer"
                     >
                       <option value="">Semua Status</option>
-                      <option value="ACTIVE">Aktif</option>
-                      <option value="ON_PROCESS">On Proses</option>
+                      <option value="WAIT_PROGRESS">Wait Progress</option>
+                      <option value="ON_PROGRESS">On Progress</option>
                       <option value="CLOSED">Close PO</option>
                       <option value="HOLD">Ditunda</option>
                     </select>
@@ -1137,7 +1141,11 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       inProgressTxCount,
                       remainingRits,
                       isActivePo,
-                      isOnProcessPo,
+                      isClosedByQuota,
+                      isClosedByAllRitsDone,
+                      isWaitProgressPo,
+                      isOnProgressPo,
+                      progressPct,
                       displayStatus,
                     } = getPoRitaseSummary(po);
                     const isAllRitsDone = totalScheduledRits > 0 && completedRits >= totalScheduledRits;
@@ -1215,18 +1223,26 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       <td className="px-2.5 py-2.5 text-center whitespace-nowrap font-sans">
                         <span
                           className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
-                            isOnProcessPo
+                            isOnProgressPo
                               ? 'bg-sky-50 text-sky-800 border-sky-300'
-                              : isActivePo
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                : po.status === 'HOLD'
-                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                  : 'bg-slate-100 text-slate-700 border-slate-300'
+                              : isWaitProgressPo
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                : isActivePo
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                  : po.status === 'HOLD'
+                                    ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                    : 'bg-slate-100 text-slate-700 border-slate-300'
                           }`}
                           title={
-                            isOnProcessPo
-                              ? `Otomatis On Proses: jadwal pengiriman sedang berjalan (${completedRits}/${totalScheduledRits} rit) dan kuota PO masih belum close (sisa ${remaining.toLocaleString('id-ID')} Kg)`
-                              : undefined
+                            isClosedByAllRitsDone
+                              ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${completedRits}/${totalScheduledRits} rit)`
+                              : isClosedByQuota && po.status !== 'CLOSED'
+                                ? `Otomatis Close PO: sisa kuota (${remaining.toLocaleString('id-ID')} Kg) kurang dari 1 rit (33.000 Kg)`
+                                : isOnProgressPo
+                                  ? `On Progress: progress realisasi sudah berjalan (${progressPct.toFixed(1)}%) dan kuota PO masih belum close (sisa ${remaining.toLocaleString('id-ID')} Kg)`
+                                  : isWaitProgressPo
+                                    ? 'Wait Progress: progress realisasi masih 0%'
+                                    : undefined
                           }
                         >
                           {displayStatus}
@@ -1383,7 +1399,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
             {paginatedPos.map((po) => {
             const pct = po.targetTonnage > 0 ? (po.receivedTonnage / po.targetTonnage) * 100 : 0;
             const remaining = Math.max(0, po.targetTonnage - po.receivedTonnage);
-            const { isActivePo, isOnProcessPo, displayStatus } = getPoRitaseSummary(po);
+            const { isActivePo, isWaitProgressPo, isOnProgressPo, displayStatus } = getPoRitaseSummary(po);
 
             return (
               <div
@@ -1402,13 +1418,15 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       </h3>
                     </div>
                     <span className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
-                      isOnProcessPo
+                      isOnProgressPo
                         ? 'bg-sky-50 text-sky-800 border-sky-300'
-                        : isActivePo
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : po.status === 'HOLD'
-                            ? 'bg-amber-50 text-amber-800 border-amber-300'
-                            : 'bg-slate-100 text-slate-700 border-slate-300'
+                        : isWaitProgressPo
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : isActivePo
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : po.status === 'HOLD'
+                              ? 'bg-rose-50 text-rose-800 border-rose-300'
+                              : 'bg-slate-100 text-slate-700 border-slate-300'
                     }`}>
                       {displayStatus}
                     </span>

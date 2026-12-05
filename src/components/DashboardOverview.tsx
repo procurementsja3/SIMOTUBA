@@ -1354,11 +1354,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         <div className="flex flex-col items-end gap-1 shrink-0">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                              item.isOnProcessPo
+                              item.isOnProgressPo
                                 ? 'bg-sky-50 text-sky-800 border-sky-300'
-                                : item.isActivePo
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                  : 'bg-slate-100 text-slate-600 border-slate-300'
+                                : item.isWaitProgressPo
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                  : item.isActivePo
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                                    : 'bg-slate-100 text-slate-600 border-slate-300'
                             }`}
                           >
                             {item.displayStatus}
@@ -2449,27 +2451,34 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                   transactions
                                 );
                                 const isAutoClosed = poSummary.isClosedByQuota;
-                                const isOnProcessPo = poSummary.isOnProcessPo;
+                                const isOnProgressPo = poSummary.isOnProgressPo;
+                                const isWaitProgressPo = poSummary.isWaitProgressPo;
                                 const statusLabel = poSummary.displayStatus;
                                 return (
                                   <span
                                     className={`text-[10px] font-extrabold tracking-wider ${
                                       isAutoClosed
                                         ? 'px-2 py-0.5 rounded-md bg-slate-200/85 text-slate-700 border border-slate-300'
-                                        : isOnProcessPo
+                                        : isOnProgressPo
                                           ? 'px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-300'
-                                          : po.status === 'ACTIVE'
-                                            ? 'uppercase text-emerald-700'
-                                            : po.status === 'HOLD'
-                                              ? 'uppercase text-amber-700'
-                                              : 'uppercase text-slate-500'
+                                          : isWaitProgressPo
+                                            ? 'px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300'
+                                            : po.status === 'ACTIVE'
+                                              ? 'uppercase text-emerald-700'
+                                              : po.status === 'HOLD'
+                                                ? 'uppercase text-amber-700'
+                                                : 'uppercase text-slate-500'
                                     }`}
                                     title={
-                                      isAutoClosed && po.status !== 'CLOSED'
-                                        ? `Otomatis Close PO: sisa stok (${remainingKg.toLocaleString('id-ID')} Kg) sudah habis / kurang dari 1 rit (33.000 Kg)`
-                                        : isOnProcessPo
-                                          ? `Otomatis On Proses: jadwal pengiriman sedang berjalan (${poSummary.completedRits}/${poSummary.totalScheduledRits} rit) dan kuota PO masih belum close`
-                                          : undefined
+                                      poSummary.isClosedByAllRitsDone
+                                        ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${poSummary.completedRits}/${poSummary.totalScheduledRits} rit)`
+                                        : isAutoClosed && po.status !== 'CLOSED'
+                                          ? `Otomatis Close PO: sisa stok (${remainingKg.toLocaleString('id-ID')} Kg) sudah habis / kurang dari 1 rit (33.000 Kg)`
+                                          : isOnProgressPo
+                                            ? `On Progress: progress realisasi sudah berjalan (${poSummary.progressPct.toFixed(1)}%) dan kuota PO masih belum close`
+                                            : isWaitProgressPo
+                                              ? 'Wait Progress: progress realisasi masih 0%'
+                                              : undefined
                                     }
                                   >
                                     {statusLabel}
