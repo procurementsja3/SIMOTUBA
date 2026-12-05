@@ -1,6 +1,8 @@
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction } from '../types/coal';
 import { normalizeSupplierName } from './supplierUtils';
 
+export const MIN_PO_OUTSTANDING_KG = 33000;
+
 export interface PoOperationalSummary {
   po: PurchaseOrder;
   totalScheduledRits: number;
@@ -8,12 +10,27 @@ export interface PoOperationalSummary {
   inProgressTxCount: number;
   pendingScheduleCount: number;
   remainingRits: number;
+  actualNettoKg: number;
   remainingKg: number;
   progressPct: number;
   isActivePo: boolean;
+  isClosedByQuota: boolean;
+  displayStatus: string;
   hasOnProgressDelivery: boolean;
   isActiveOrOnProgress: boolean;
 }
+
+const getTxActualNettoKg = (tx: CoalTransaction): number => {
+  if (typeof tx.nettoWeight === 'number' && tx.nettoWeight > 0) return tx.nettoWeight;
+  if (
+    typeof tx.grossWeight === 'number' &&
+    typeof tx.tareWeight === 'number' &&
+    tx.grossWeight > tx.tareWeight
+  ) {
+    return tx.grossWeight - tx.tareWeight;
+  }
+  return Math.round((tx.nettoTons || 0) * 1000);
+};
 
 export function computePoOperationalSummary(
   po: PurchaseOrder,
@@ -53,8 +70,16 @@ export function computePoOperationalSummary(
 
   let unlinkedCompletedTxCount = 0;
   let inProgressTxCount = 0;
+  let matchedNettoCount = 0;
+  let totalNettoKg = 0;
 
   poTransactions.forEach((t) => {
+    const nettoKg = getTxActualNettoKg(t);
+    if (nettoKg > 0) {
+      matchedNettoCount += 1;
+      totalNettoKg += nettoKg;
+    }
+
     if (t.status === 'COMPLETED') {
       if (t.scheduleId && poSchedules.some((s) => s.id === t.scheduleId)) {
         completedScheduleIds.add(t.scheduleId);
@@ -66,15 +91,23 @@ export function computePoOperationalSummary(
     }
   });
 
+  const targetQtyKg = Math.max(0, Number(po.targetTonnage || 0));
+  const actualNettoKg =
+    matchedNettoCount > 0 ? totalNettoKg : Math.max(0, Number(po.receivedTonnage || 0));
+  const rawRemainingKg = targetQtyKg - actualNettoKg;
+
   const totalScheduledRits = poSchedules.length;
   const completedRits = completedScheduleIds.size + unlinkedCompletedTxCount;
   const pendingScheduleCount = poSchedules.filter((s) => !completedScheduleIds.has(s.id)).length;
   const remainingRits = Math.max(0, totalScheduledRits - completedRits);
-  const remainingKg = Math.max(0, (po.targetTonnage || 0) - (po.receivedTonnage || 0));
-  const progressPct =
-    po.targetTonnage > 0 ? ((po.receivedTonnage || 0) / po.targetTonnage) * 100 : 0;
+  const remainingKg = Math.max(0, rawRemainingKg);
+  const progressPct = targetQtyKg > 0 ? (actualNettoKg / targetQtyKg) * 100 : 0;
 
-  const isActivePo = po.status === 'ACTIVE';
+  const isClosedByQuota =
+    po.status === 'CLOSED' ||
+    (po.status === 'ACTIVE' && targetQtyKg > 0 && rawRemainingKg < MIN_PO_OUTSTANDING_KG);
+  const displayStatus = isClosedByQuota ? 'Close PO' : po.status;
+  const isActivePo = po.status === 'ACTIVE' && !isClosedByQuota;
   const hasOnProgressDelivery = inProgressTxCount > 0 || pendingScheduleCount > 0;
   const isActiveOrOnProgress = isActivePo || hasOnProgressDelivery;
   const isFull = totalScheduledRits >= maxSchedulesPerPo;
@@ -86,9 +119,12 @@ export function computePoOperationalSummary(
     inProgressTxCount,
     pendingScheduleCount,
     remainingRits,
+    actualNettoKg,
     remainingKg,
     progressPct,
     isActivePo,
+    isClosedByQuota,
+    displayStatus,
     hasOnProgressDelivery,
     isActiveOrOnProgress,
     isFull,

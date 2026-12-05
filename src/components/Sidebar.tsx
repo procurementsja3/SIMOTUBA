@@ -13,7 +13,8 @@ import {
   ChevronRight, 
   X,
   History,
-  Flame
+  Flame,
+  Contact
 } from 'lucide-react';
 import { ActiveTab } from '../types/coal';
 
@@ -117,11 +118,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Alur Operasional Penerimaan',
       badgeTotal: queueCounts.security + queueCounts.weighIn + queueCounts.unloading + queueCounts.weighOut,
       headerStyle: {
-        container: 'sidebar-subheader-operations shadow-xs',
-        accentBar: 'bg-sky-600',
-        titleText: 'text-sky-950',
-        badge: 'bg-white/90 text-sky-900 border-sky-400',
-        chevron: 'text-sky-800',
+        container: 'sidebar-subheader-overview shadow-xs',
+        accentBar: 'bg-amber-600',
+        titleText: 'text-amber-950',
+        badge: 'bg-white/90 text-amber-950 border-amber-500',
+        chevron: 'text-amber-800',
       },
       items: [
         {
@@ -163,11 +164,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Uji Lab Internal (QC-PA)',
       badgeTotal: queueCounts.qc,
       headerStyle: {
-        container: 'sidebar-subheader-qc shadow-xs',
-        accentBar: 'bg-indigo-600',
-        titleText: 'text-indigo-950',
-        badge: 'bg-white/90 text-indigo-900 border-indigo-400',
-        chevron: 'text-indigo-800',
+        container: 'sidebar-subheader-overview shadow-xs',
+        accentBar: 'bg-amber-600',
+        titleText: 'text-amber-950',
+        badge: 'bg-white/90 text-amber-950 border-amber-500',
+        chevron: 'text-amber-800',
       },
       items: [
         {
@@ -184,11 +185,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'reports',
       title: 'Laporan & Integrasi Data',
       headerStyle: {
-        container: 'sidebar-subheader-reports shadow-xs',
-        accentBar: 'bg-emerald-600',
-        titleText: 'text-emerald-950',
-        badge: 'bg-white/90 text-emerald-900 border-emerald-400',
-        chevron: 'text-emerald-800',
+        container: 'sidebar-subheader-overview shadow-xs',
+        accentBar: 'bg-amber-600',
+        titleText: 'text-amber-950',
+        badge: 'bg-white/90 text-amber-950 border-amber-500',
+        chevron: 'text-amber-800',
       },
       items: [
         {
@@ -196,6 +197,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Riwayat Operasional Penerimaan Batubara',
           sublabel: 'Log cetak slip & ekspor CSV',
           icon: History,
+        },
+        {
+          id: 'driver-contacts',
+          label: 'Kontak Driver',
+          sublabel: 'Rekap nama & no. HP driver posko',
+          icon: Contact,
         },
         {
           id: 'googlesheet',
@@ -209,11 +216,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'daily_outgoing',
       title: 'Daily Pengeluaran Operational Batubara',
       headerStyle: {
-        container: 'sidebar-subheader-outgoing shadow-xs',
-        accentBar: 'bg-amber-800',
+        container: 'sidebar-subheader-overview shadow-xs',
+        accentBar: 'bg-amber-600',
         titleText: 'text-amber-950',
-        badge: 'bg-white/90 text-amber-950 border-amber-700/40',
-        chevron: 'text-amber-900',
+        badge: 'bg-white/90 text-amber-950 border-amber-500',
+        chevron: 'text-amber-800',
       },
       items: [
         {

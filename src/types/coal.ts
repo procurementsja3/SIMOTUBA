@@ -8,6 +8,7 @@ export type ActiveTab =
   | 'unloading'
   | 'weigh-out'
   | 'transactions'
+  | 'driver-contacts'
   | 'googlesheet'
   | 'coal-outgoing';
 

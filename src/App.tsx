@@ -12,6 +12,7 @@ import { QCLabCheck } from './components/QCLabCheck';
 import { UnloadingStockpile } from './components/UnloadingStockpile';
 import { WeighbridgeOutbound } from './components/WeighbridgeOutbound';
 import { TransactionsTable } from './components/TransactionsTable';
+import { DriverContactsReport } from './components/DriverContactsReport';
 import { CoalOutgoingOperational } from './components/CoalOutgoingOperational';
 import { GoogleSheetSyncModal } from './components/GoogleSheetSyncModal';
 import { PrintableTicketModal } from './components/PrintableTicketModal';
@@ -3117,6 +3118,14 @@ export default function App() {
               canEditTransactions={isAdminUser}
               initialEditTxId={selectedTxId}
               onClearInitialEditTxId={() => setSelectedTxId(undefined)}
+            />
+          )}
+
+          {activeTab === 'driver-contacts' && (
+            <DriverContactsReport
+              transactions={transactions}
+              onUpdateTransaction={handleUpdateTransaction}
+              canEditTransactions={isAdminUser}
             />
           )}
 
