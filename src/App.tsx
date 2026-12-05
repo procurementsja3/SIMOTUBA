@@ -107,6 +107,7 @@ export default function App() {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
 
   const [selectedPoForSchedule, setSelectedPoForSchedule] = useState<string | null>(null);
+  const [selectedScheduleStatusFilter, setSelectedScheduleStatusFilter] = useState<string | null>(null);
   const [securitySubTab, setSecuritySubTab] = useState<'GATE_IN' | 'GATE_OUT'>('GATE_IN');
 
   const hasSheetsToken = Boolean(sheetsAccessToken);
@@ -2801,7 +2802,11 @@ export default function App() {
   };
 
   const handleNavigateWithFilter = (tab: ActiveTab, filterId?: string) => {
-    if (filterId) {
+    if (tab === 'schedules') {
+      if (filterId) {
+        setSelectedScheduleStatusFilter(filterId);
+      }
+    } else if (filterId) {
       setSelectedTxId(filterId);
     }
     setActiveTab(tab);
@@ -2929,6 +2934,8 @@ export default function App() {
               onDeleteSchedule={handleDeleteSchedule}
               initialPoId={selectedPoForSchedule}
               onClearInitialPoId={() => setSelectedPoForSchedule(null)}
+              initialStatusFilter={selectedScheduleStatusFilter}
+              onClearInitialStatusFilter={() => setSelectedScheduleStatusFilter(null)}
             />
           )}
 

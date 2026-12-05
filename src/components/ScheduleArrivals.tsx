@@ -38,6 +38,12 @@ import {
 import { extractRitNumberFromText } from '../utils/ritUtils';
 import { normalizeRitRemarksFormat } from '../utils/scheduleSyncUtils';
 import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
+import {
+  getLocalTodayDateKey,
+  extractScheduleEtaDateKey,
+  getLinkedTransactionForSchedule,
+  getEffectiveScheduleStatus as computeEffectiveScheduleStatus,
+} from '../utils/scheduleStatusUtils';
 
 interface SupplierColorTheme {
   dot: string;
@@ -170,6 +176,8 @@ interface ScheduleArrivalsProps {
   onDeleteSchedule?: (scheduleId: string) => void;
   initialPoId?: string | null;
   onClearInitialPoId?: () => void;
+  initialStatusFilter?: string | null;
+  onClearInitialStatusFilter?: () => void;
 }
 
 export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
@@ -182,8 +190,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   onDeleteSchedule,
   initialPoId,
   onClearInitialPoId,
+  initialStatusFilter,
+  onClearInitialStatusFilter,
 }) => {
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<string>(() => initialStatusFilter || 'ALL');
+  useEffect(() => {
+    if (initialStatusFilter) {
+      setStatusFilter(initialStatusFilter);
+      onClearInitialStatusFilter?.();
+    }
+  }, [initialStatusFilter, onClearInitialStatusFilter]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -590,22 +606,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   ]);
 
   // Temukan transaksi operasional terbaru yang terhubung dengan jadwal ini
-  const getLinkedTransaction = (sch: ArrivalSchedule): CoalTransaction | undefined => {
-    const directMatches = transactions.filter((tx) => tx.scheduleId === sch.id);
-    if (directMatches.length > 0) {
-      return directMatches[0];
-    }
-    return undefined;
-  };
+  const getLinkedTransaction = (sch: ArrivalSchedule): CoalTransaction | undefined =>
+    getLinkedTransactionForSchedule(sch, transactions);
 
   // Tanggal Hari Ini (waktu lokal perangkat, otomatis refresh jika berganti hari)
-  const getLocalTodayKey = (): string => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
+  const getLocalTodayKey = getLocalTodayDateKey;
 
   const [todayDateKey, setTodayDateKey] = useState<string>(() => getLocalTodayKey());
 
@@ -617,48 +622,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  const extractEtaDateKey = (raw?: string): string => {
-    if (!raw) return '';
-    const trimmed = raw.trim();
-    const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) {
-      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
-    }
-    const idMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (idMatch) {
-      return `${idMatch[3]}-${idMatch[2].padStart(2, '0')}-${idMatch[1].padStart(2, '0')}`;
-    }
-    const parsed = new Date(trimmed);
-    if (!Number.isNaN(parsed.getTime())) {
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const d = String(parsed.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-    return '';
-  };
+  const extractEtaDateKey = extractScheduleEtaDateKey;
 
   // Status kedatangan efektif (otomatis mengikuti transaksi operasional & perbandingan Tgl ETA vs hari ini)
-  const getEffectiveScheduleStatus = (sch: ArrivalSchedule): string => {
-    if (sch.status === 'CANCELLED') return 'CANCELLED';
-    const linkedTx = getLinkedTransaction(sch);
-    if (linkedTx) {
-      if (linkedTx.status === 'GATE_IN') return 'ARRIVED_GATE';
-      if (linkedTx.status === 'QC_CHECK') return 'BONGKAR';
-      return linkedTx.status;
-    }
-    if (sch.status && sch.status !== 'ON_WAY' && sch.status !== 'SCHEDULED' && sch.status !== 'OVERDUE') {
-      return sch.status;
-    }
-    const etaKey = extractEtaDateKey(sch.etaDateTime);
-    if (etaKey) {
-      if (etaKey < todayDateKey) return 'OVERDUE';
-      if (etaKey === todayDateKey) return 'ON_WAY';
-      return 'SCHEDULED';
-    }
-    if (sch.status === 'OVERDUE') return 'OVERDUE';
-    return sch.status || 'SCHEDULED';
-  };
+  const getEffectiveScheduleStatus = (sch: ArrivalSchedule): string =>
+    computeEffectiveScheduleStatus(sch, transactions, todayDateKey);
 
   // Helper to detect if a schedule is overdue (past ETA date and hasn't arrived)
   const isScheduleOverdue = (sch: ArrivalSchedule) => {
@@ -2440,21 +2408,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             <span>Lewat Jadwal</span>
             <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-rose-200 text-rose-800 shadow-2xs">
               {schedules.filter((s) => isScheduleOverdue(s)).length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStatusFilter('CANCELLED')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'CANCELLED'
-                ? 'bg-gradient-to-b from-slate-200 via-slate-300 to-slate-300 border-slate-500 border-b-slate-600 text-slate-950 font-bold shadow-[0_10px_20px_-5px_rgba(15,23,42,0.28),0_4px_8px_-2px_rgba(15,23,42,0.14),inset_0_1px_0_rgba(255,255,255,0.8)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-slate-700 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-slate-400 hover:border-b-slate-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
-          >
-            <span>Batal / No-Show</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-slate-300 text-slate-700 shadow-2xs">
-              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'CANCELLED').length}
             </span>
           </button>
         </div>

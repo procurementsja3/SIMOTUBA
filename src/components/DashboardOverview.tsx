@@ -41,6 +41,7 @@ import { CoalReceivingHistoricalSection } from './CoalReceivingHistoricalSection
 import { SupplierPerformanceChart } from './SupplierPerformanceChart';
 import { StockVsUsageLineChart } from './StockVsUsageLineChart';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
+import { getLocalTodayDateKey, getEffectiveScheduleStatus } from '../utils/scheduleStatusUtils';
 import {
   StockSafetyConfig,
   UsageWindowMode,
@@ -351,8 +352,29 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     ? Math.round(validCalorieList.reduce((a, b) => a + b, 0) / validCalorieList.length)
     : 0;
 
-  // Pipeline Counts
-  const scheduledCount = schedules.filter((s) => s.status === 'SCHEDULED' || s.status === 'ON_WAY').length;
+  // Pipeline Counts (sinkron otomatis dengan Filter Status Jadwal Pengiriman)
+  const [scheduleTodayDateKey, setScheduleTodayDateKey] = useState<string>(() => getLocalTodayDateKey());
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const currentKey = getLocalTodayDateKey();
+      setScheduleTodayDateKey((prev) => (prev === currentKey ? prev : currentKey));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const { scheduleOnProgressCount, scheduleWaitProgressCount } = useMemo(() => {
+    let onProgress = 0;
+    let waitProgress = 0;
+    schedules.forEach((s) => {
+      const eff = getEffectiveScheduleStatus(s, transactions, scheduleTodayDateKey);
+      if (eff === 'ON_WAY') onProgress += 1;
+      else if (eff === 'SCHEDULED') waitProgress += 1;
+    });
+    return {
+      scheduleOnProgressCount: onProgress,
+      scheduleWaitProgressCount: waitProgress,
+    };
+  }, [schedules, transactions, scheduleTodayDateKey]);
   const completedCount = allCompleted.length;
 
   // Notifikasi Keterlambatan: Jadwal yang seharusnya ada kiriman namun belum ada kedatangan di Pos Security
@@ -977,8 +999,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* Top Dashboard Header & KPI Scope Switcher Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-300 rounded-xl px-5 py-3.5 shadow-xs">
         <div className="space-y-1">
-          <h2 className="text-lg font-bold text-slate-900 tracking-wide flex items-center gap-2">
-            <LayoutDashboard className="w-5 h-5 text-amber-600 shrink-0" />
+          <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-wide flex items-center gap-2.5">
+            <LayoutDashboard className="w-6 h-6 text-amber-600 shrink-0" />
             <span>DASHBOARD</span>
           </h2>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-700 font-semibold">
@@ -1177,17 +1199,34 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
 
         <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
           <div className="flex items-center justify-between text-slate-600 text-xs font-medium mb-1">
-            <span>Armada Aktif di Terminal</span>
+            <span>Armada Truck</span>
             <Truck className="w-4 h-4 text-blue-700 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl 2xl:text-3xl font-bold text-blue-700 font-mono-num">
-              {activeTrucksInside.length}
+              {activeTrucksInside.length + scheduleOnProgressCount}
             </span>
-            <span className="text-xs font-semibold text-slate-700">Truk Sedang Proses</span>
+            <span className="text-xs font-semibold text-slate-700">Truck Sedang Proses</span>
           </div>
-          <div className="mt-2 text-[11px] text-slate-600">
-            <span className="text-amber-800 font-semibold font-mono-num">{scheduledCount}</span> armada dalam perjalanan (ETA)
+          <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onNavigate('schedules', 'ON_WAY')}
+              title="Buka Jadwal Pengiriman — filter status On Progress"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-b-2 border-sky-300 border-b-sky-400 bg-sky-50 hover:bg-sky-100 text-sky-900 font-semibold transition-colors cursor-pointer"
+            >
+              <span className="font-mono-num font-bold">{scheduleOnProgressCount}</span>
+              <span>On Progress</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('schedules', 'SCHEDULED')}
+              title="Buka Jadwal Pengiriman — filter status Wait Progress"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-b-2 border-amber-300 border-b-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold transition-colors cursor-pointer"
+            >
+              <span className="font-mono-num font-bold">{scheduleWaitProgressCount}</span>
+              <span>Wait Progress</span>
+            </button>
           </div>
         </div>
 
