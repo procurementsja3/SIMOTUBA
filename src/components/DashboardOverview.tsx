@@ -42,6 +42,7 @@ import { SupplierPerformanceChart } from './SupplierPerformanceChart';
 import { StockVsUsageLineChart } from './StockVsUsageLineChart';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
 import { getLocalTodayDateKey, getEffectiveScheduleStatus } from '../utils/scheduleStatusUtils';
+import { normalizeSupplierName } from '../utils/supplierUtils';
 import {
   StockSafetyConfig,
   UsageWindowMode,
@@ -561,6 +562,24 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           return Boolean(normPoNum) && (s.poNumber || '').trim().toLowerCase() === normPoNum;
         }).length;
 
+        const poSupNorm = normalizeSupplierName(po.supplierName).toUpperCase();
+        const completedExitTxs = transactions.filter((tx) => {
+          if (tx.status !== 'COMPLETED') return false;
+          const tSup = normalizeSupplierName(tx.supplierName).toUpperCase();
+          if (po.id && tx.poId === po.id) {
+            return !poSupNorm || !tSup || tSup === poSupNorm;
+          }
+          const tPoNum = (tx.poNumber || '').trim().toLowerCase();
+          return Boolean(
+            normPoNum && tPoNum === normPoNum && (!poSupNorm || !tSup || tSup === poSupNorm)
+          );
+        });
+        const completedExitRitCount = completedExitTxs.length;
+        const completedExitNettoKg = completedExitTxs.reduce(
+          (sum, tx) => sum + getTxActualNettoKg(tx),
+          0
+        );
+
         const lastDeliveryIso =
           receiptsNewestFirst[0]?.tx.gateInTime || receiptsNewestFirst[0]?.tx.weighOutTime || '';
 
@@ -581,6 +600,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           excessOverMaxTolPct,
           receivedRitCount: receiptsChronological.length,
           scheduledRitCount,
+          completedExitRitCount,
+          completedExitNettoKg,
           lastDeliveryIso,
           receipts: receiptsNewestFirst,
         };
@@ -2412,6 +2433,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <thead className="font-bold uppercase text-[10.5px] tracking-wide">
                 <tr>
                   <th className="py-3 px-3.5 whitespace-nowrap">No. PO &amp; Supplier</th>
+                  <th className="py-3 px-3.5 text-center whitespace-nowrap">Ritase Aktual Selesai</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">QTY PO Keseluruhan</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Netto Timbang Aktual</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Sisa / Selisih PO</th>
@@ -2423,7 +2445,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <tbody className="divide-y divide-slate-200/80">
                 {filteredPoToleranceList.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-7 px-4 text-center bg-slate-50/70">
+                    <td colSpan={8} className="py-7 px-4 text-center bg-slate-50/70">
                       <div className="inline-flex items-center gap-2 text-slate-700 font-bold text-xs">
                         <FileText className="w-4 h-4 text-amber-600 shrink-0" />
                         <span>
@@ -2453,6 +2475,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                       excessOverMaxTolPct,
                       receivedRitCount,
                       scheduledRitCount,
+                      completedExitRitCount,
+                      completedExitNettoKg,
                       lastDeliveryIso,
                       receipts,
                     } = item;
@@ -2538,7 +2562,67 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                             </div>
                           </td>
 
-                          {/* 2. QTY PO KESELURUHAN */}
+                          {/* 2. RITASE AKTUAL SELESAI & KELUAR (PER NO. PO & SUPPLIER) */}
+                          <td className="py-3.5 px-3.5 align-middle text-center font-mono-num whitespace-nowrap">
+                            {(() => {
+                              const completedExitTons = completedExitNettoKg / 1000;
+                              const isAllScheduledDone =
+                                scheduledRitCount > 0 && completedExitRitCount >= scheduledRitCount;
+                              return (
+                                <div
+                                  className={`inline-block text-center rounded-lg border px-3 py-2 min-w-[125px] ${
+                                    isAllScheduledDone
+                                      ? 'bg-gradient-to-br from-emerald-50/90 to-teal-50/70 border-emerald-300'
+                                      : completedExitRitCount > 0
+                                        ? 'bg-gradient-to-br from-[#fffcf8] to-[#f4ebe0] border-[#cfa982]'
+                                        : 'bg-gradient-to-br from-slate-50 to-slate-100/70 border-slate-300/80'
+                                  }`}
+                                  title={`PO ${po.poNumber} (${po.supplierName}): ${completedExitRitCount} Rit sudah selesai kedatangan dan truck sudah keluar Gate Out (${completedExitTons.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton)`}
+                                >
+                                  <div
+                                    className={`text-[14px] font-black leading-tight ${
+                                      isAllScheduledDone
+                                        ? 'text-emerald-800'
+                                        : completedExitRitCount > 0
+                                          ? 'text-[#4a2b16]'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {completedExitRitCount.toLocaleString('id-ID')} Rit
+                                  </div>
+                                  <div
+                                    className={`text-[10px] font-bold mt-0.5 font-sans ${
+                                      isAllScheduledDone
+                                        ? 'text-emerald-700'
+                                        : completedExitRitCount > 0
+                                          ? 'text-[#7c441c]'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    Selesai &amp; Keluar
+                                  </div>
+                                  <div
+                                    className={`text-[10px] font-semibold mt-0.5 pt-0.5 border-t ${
+                                      isAllScheduledDone
+                                        ? 'text-emerald-700 border-emerald-200'
+                                        : completedExitRitCount > 0
+                                          ? 'text-slate-600 border-[#e2cbb3]'
+                                          : 'text-slate-500 border-slate-200'
+                                    }`}
+                                  >
+                                    {scheduledRitCount > 0
+                                      ? `${completedExitRitCount}/${scheduledRitCount} Jadwal`
+                                      : `${completedExitTons.toLocaleString('id-ID', {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })} Ton`}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+                          </td>
+
+                          {/* 3. QTY PO KESELURUHAN */}
                           <td className="py-3.5 px-3.5 align-middle text-right font-mono-num whitespace-nowrap">
                             <div className="inline-block text-right rounded-lg bg-gradient-to-br from-[#fffcf8] to-[#f2e2cf] border border-[#d6b696] px-3 py-2">
                               <div className="text-[13.5px] font-black text-[#3b2110] leading-tight">
@@ -2761,7 +2845,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                         {/* Rincian Penerimaan Aktual per Rit (Expandable Inline Drawer) */}
                         {isExpanded && (
                           <tr className="po-coffee-drawer">
-                            <td colSpan={7} className="px-4 py-3.5 border-t border-[#d4b392]">
+                            <td colSpan={8} className="px-4 py-3.5 border-t border-[#d4b392]">
                               <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                                 <div className="text-[11px] font-bold text-[#4a2b16] flex items-center gap-1.5">
                                   <History className="w-3.5 h-3.5 text-[#8c5227]" />
