@@ -35,9 +35,8 @@ const getTxActualNettoKg = (tx: CoalTransaction): number => {
 export function computePoOperationalSummary(
   po: PurchaseOrder,
   schedules: ArrivalSchedule[],
-  transactions: CoalTransaction[],
-  maxSchedulesPerPo = 100
-): PoOperationalSummary & { isFull: boolean } {
+  transactions: CoalTransaction[]
+): PoOperationalSummary {
   const poNumNorm = (po.poNumber || '').trim().toUpperCase();
   const poSupNorm = normalizeSupplierName(po.supplierName).toUpperCase();
 
@@ -110,7 +109,6 @@ export function computePoOperationalSummary(
   const isActivePo = po.status === 'ACTIVE' && !isClosedByQuota;
   const hasOnProgressDelivery = inProgressTxCount > 0 || pendingScheduleCount > 0;
   const isActiveOrOnProgress = isActivePo || hasOnProgressDelivery;
-  const isFull = totalScheduledRits >= maxSchedulesPerPo;
 
   return {
     po,
@@ -127,6 +125,5 @@ export function computePoOperationalSummary(
     displayStatus,
     hasOnProgressDelivery,
     isActiveOrOnProgress,
-    isFull,
   };
 }

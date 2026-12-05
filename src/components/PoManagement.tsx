@@ -26,7 +26,6 @@ import {
   Clock
 } from 'lucide-react';
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction } from '../types/coal';
-import { MAX_SCHEDULES_PER_PO } from './ScheduleArrivals';
 import { normalizeSupplierName } from '../utils/supplierUtils';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
 
@@ -215,7 +214,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   };
 
   const getPoRitaseSummary = (po: PurchaseOrder) =>
-    computePoOperationalSummary(po, schedules, transactions, MAX_SCHEDULES_PER_PO);
+    computePoOperationalSummary(po, schedules, transactions);
 
   const allPoOperationalSummaries = purchaseOrders
     .map((po) => getPoRitaseSummary(po))
@@ -1130,7 +1129,6 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       completedRits,
                       inProgressTxCount,
                       remainingRits,
-                      isFull,
                       isActivePo,
                       displayStatus,
                     } = getPoRitaseSummary(po);
@@ -1187,9 +1185,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold ${
                               isAllRitsDone
                                 ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
-                                : isFull
-                                  ? 'bg-rose-50 text-rose-800 border border-rose-300'
-                                  : 'bg-slate-100 text-slate-800 border border-slate-300'
+                                : 'bg-slate-100 text-slate-800 border border-slate-300'
                             }`}
                             title={`PO ${po.poNumber} (${po.supplierName}): ${completedRits} rit sudah terealisasi dari total ${totalScheduledRits} rit jadwal pengiriman (Sisa ${remainingRits} rit${inProgressTxCount > 0 ? `, ${inProgressTxCount} sedang proses` : ''})`}
                           >
@@ -1225,18 +1221,16 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                           <button
                             type="button"
                             onClick={() => onCreateScheduleForPo(po)}
-                            disabled={isFull || !isAdmin}
+                            disabled={!isAdmin}
                             className={`w-full inline-flex items-center justify-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ${
-                              isFull || !isAdmin
+                              !isAdmin
                                 ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                                 : 'bg-amber-500/10 hover:bg-amber-500 hover:text-slate-950 text-amber-800 border-amber-500/30 shadow-xs cursor-pointer'
                             }`}
                             title={
                               !isAdmin
                                 ? 'Hanya Admin yang dapat membuat jadwal'
-                                : isFull
-                                  ? `Maksimal ${MAX_SCHEDULES_PER_PO} data jadwal tercapai`
-                                  : 'Buat jadwal kedatangan untuk PO ini'
+                                : 'Buat jadwal kedatangan untuk PO ini'
                             }
                           >
                             <Plus className="w-3 h-3 shrink-0" />
@@ -1452,7 +1446,6 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       completedRits,
                       inProgressTxCount,
                       remainingRits,
-                      isFull,
                     } = getPoRitaseSummary(po);
                     const isAllRitsDone = totalScheduledRits > 0 && completedRits >= totalScheduledRits;
 
@@ -1464,7 +1457,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                             Realisasi / Jadwal Ritase:
                           </span>
                           <span className={`font-mono-num font-bold ${
-                            isAllRitsDone ? 'text-emerald-700' : isFull ? 'text-rose-600' : 'text-slate-900'
+                            isAllRitsDone ? 'text-emerald-700' : 'text-slate-900'
                           }`}>
                             {completedRits}/{totalScheduledRits} Rit
                             {totalScheduledRits > 0 && (
@@ -1482,16 +1475,16 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                         <button
                           type="button"
                           onClick={() => onCreateScheduleForPo(po)}
-                          disabled={isFull || !isAdmin}
+                          disabled={!isAdmin}
                           className={`w-full flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                            isFull || !isAdmin
+                            !isAdmin
                               ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                               : 'bg-amber-500/10 hover:bg-amber-500 hover:text-slate-950 text-amber-800 border-amber-500/30 cursor-pointer'
                           }`}
-                          title={isFull ? `Maksimal ${MAX_SCHEDULES_PER_PO} data jadwal telah tercapai untuk PO ini` : 'Buat jadwal pengiriman untuk PO ini'}
+                          title="Buat jadwal pengiriman untuk PO ini"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>{isFull ? `Kuota Jadwal Penuh (${MAX_SCHEDULES_PER_PO}/${MAX_SCHEDULES_PER_PO})` : 'Buat Jadwal Pengiriman'}</span>
+                          <span>Buat Jadwal Pengiriman</span>
                         </button>
 
                         {isAdmin && (

@@ -37,8 +37,6 @@ import {
 import { extractRitNumberFromText } from '../utils/ritUtils';
 import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
 
-export const MAX_SCHEDULES_PER_PO = 100;
-
 interface SupplierColorTheme {
   dot: string;
   pillIdle: string;
@@ -478,8 +476,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     ? schedules.filter((s) => s.poId === currentPo.id)
     : [];
   const poScheduleCount = poExistingSchedules.length;
-  const remainingQuota = currentPo ? Math.max(0, MAX_SCHEDULES_PER_PO - poScheduleCount) : 0;
-  const isQuotaFull = Boolean(currentPo) && poScheduleCount >= MAX_SCHEDULES_PER_PO;
 
   const poRemainingKg = getPoRemainingQuotaKg(currentPo);
   const { pendingCount: poPendingScheduledCount, pendingKg: poPendingScheduledKg } =
@@ -492,13 +488,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const poLiveRemainingKg = Math.max(0, poBaseAvailableKg - draftScheduledKg);
   const poBaseEstimatedRits = Math.floor(poBaseAvailableKg / STANDARD_RIT_KG);
   const poLiveRemainingRits = Math.floor(poLiveRemainingKg / STANDARD_RIT_KG);
-  const maxSchedulableRits = Math.min(remainingQuota, poBaseEstimatedRits);
+  const maxSchedulableRits = poBaseEstimatedRits;
 
   const isPoClosedByMinQuota =
     Boolean(currentPo) && poRemainingKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
   const isAllQuotaScheduled =
     Boolean(currentPo) && !isPoClosedByMinQuota && poBaseAvailableKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
-  const isSchedulingBlocked = !hasSelectedPo || isQuotaFull || isPoClosedByMinQuota || isAllQuotaScheduled;
+  const isSchedulingBlocked = !hasSelectedPo || isPoClosedByMinQuota || isAllQuotaScheduled;
   const poUnscheduledKg = poLiveRemainingKg;
 
   // Per-date aggregation (combining existing active schedules + current modal draft rows)
@@ -1247,9 +1243,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     }
     const targetPo = purchaseOrders.find((p) => p.id === newPoId);
     const count = schedules.filter((s) => s.poId === newPoId).length;
-    const remainingSlots = Math.max(0, MAX_SCHEDULES_PER_PO - count);
     const targetBaseAvailKg = getPoBaseAvailableKg(targetPo);
-    const targetMaxRits = Math.min(remainingSlots, Math.floor(targetBaseAvailKg / STANDARD_RIT_KG));
+    const targetMaxRits = Math.floor(targetBaseAvailKg / STANDARD_RIT_KG);
 
     setManualConfig((prev) => ({
       ...prev,
@@ -1314,7 +1309,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       setCreateError(getPoClosedRejectionMessage(currentPo));
       return;
     }
-    if (maxSchedulableRits <= 0 || isQuotaFull) {
+    if (maxSchedulableRits <= 0) {
       setCreateError(`Kuota ritase jadwal untuk PO ini sudah penuh.`);
       return;
     }
@@ -1329,8 +1324,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
-    const maxByTonnage = Math.floor(poBaseAvailableKg / tonnageNum);
-    const maxAllowed = Math.min(remainingQuota, maxByTonnage);
+    const maxAllowed = Math.floor(poBaseAvailableKg / tonnageNum);
     if (maxAllowed <= 0) {
       setCreateError(
         `Saldo sisa kuota (${poBaseAvailableKg.toLocaleString('id-ID')} Kg) tidak mencukupi untuk berat ${tonnageNum.toLocaleString('id-ID')} Kg per rit.`
@@ -1379,10 +1373,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       setCreateError('Estimasi berat muatan manual harus lebih dari 0 Kg.');
       return;
     }
-    const availableBySlots = Math.max(0, remainingQuota - multiRows.length);
-    const availableByQuota = Math.floor(poLiveRemainingKg / tonnageNum);
-    const availableToAdd = Math.min(availableBySlots, availableByQuota);
-    if (availableToAdd <= 0 || isQuotaFull) {
+    const availableToAdd = Math.floor(poLiveRemainingKg / tonnageNum);
+    if (availableToAdd <= 0) {
       setCreateError(
         `Tidak dapat menambah baris lagi. Sisa saldo kuota tinggal ${poLiveRemainingKg.toLocaleString('id-ID')} Kg (tidak cukup untuk ${tonnageNum.toLocaleString('id-ID')} Kg / rit).`
       );
@@ -1487,7 +1479,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     if (idx === -1) return;
     const source = multiRows[idx];
     const sourceKg = Math.max(1, Number(source.estimatedTonnage || STANDARD_RIT_KG));
-    if (multiRows.length >= remainingQuota || poLiveRemainingKg < sourceKg) {
+    if (poLiveRemainingKg < sourceKg) {
       setCreateError(
         `Tidak dapat menduplikat baris: Sisa saldo kuota tinggal ${poLiveRemainingKg.toLocaleString('id-ID')} Kg (kurang dari ${sourceKg.toLocaleString('id-ID')} Kg).`
       );
@@ -1508,10 +1500,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const handleAddMultiRow = () => {
     if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
       setCreateError(getPoClosedRejectionMessage(currentPo));
-      return;
-    }
-    if (multiRows.length >= remainingQuota) {
-      setCreateError(`Maksimal ${MAX_SCHEDULES_PER_PO} data per PO. Sisa slot yang tersedia untuk PO ini adalah ${remainingQuota} data.`);
       return;
     }
     if (poLiveRemainingKg < STANDARD_RIT_KG) {
@@ -1610,12 +1598,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const handleApplyTwoRitSplit = () => {
     if (currentPo && (isPoClosedByMinQuota || isAllQuotaScheduled)) {
       setCreateError(getPoClosedRejectionMessage(currentPo));
-      return;
-    }
-    if (remainingQuota < 2) {
-      setCreateError(
-        `Sisa slot jadwal PO ini tinggal ${remainingQuota}. Minimal dibutuhkan 2 slot untuk membuat 2 rit terpisah.`
-      );
       return;
     }
     setCreateError(null);
@@ -1723,7 +1705,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       setCreateError(getPoClosedRejectionMessage(currentPo));
       return;
     }
-    if (remainingQuota <= 0 || maxSchedulableRits <= 0) {
+    if (maxSchedulableRits <= 0) {
       setCreateError(`Kuota ritase jadwal untuk PO ini sudah penuh.`);
       return;
     }
@@ -1750,23 +1732,18 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       .map((po) => {
         const actualRemKg = getPoRemainingQuotaKg(po);
         const availKg = getPoBaseAvailableKg(po, targetSchedule.id);
-        const countExcludingSelf = schedules.filter(
-          (s) => s.poId === po.id && s.id !== targetSchedule.id
-        ).length;
         const estRits = Math.floor(availKg / STANDARD_RIT_KG);
         return {
           po,
           actualRemKg,
           availKg,
-          countExcludingSelf,
           estRits,
         };
       })
       .filter(
         (item) =>
           item.actualRemKg >= MIN_PO_REMAINING_FOR_SCHEDULE_KG &&
-          item.availKg >= MIN_PO_REMAINING_FOR_SCHEDULE_KG &&
-          item.countExcludingSelf < MAX_SCHEDULES_PER_PO
+          item.availKg >= MIN_PO_REMAINING_FOR_SCHEDULE_KG
       )
       .sort((a, b) => {
         const supCmp = a.po.supplierName.localeCompare(b.po.supplierName, 'id-ID');
@@ -1884,11 +1861,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
-    if (poScheduleCount >= MAX_SCHEDULES_PER_PO) {
-      setCreateError(`Maksimal ${MAX_SCHEDULES_PER_PO} data jadwal kedatangan untuk PO ${currentPo.poNumber} telah tercapai.`);
-      return;
-    }
-
     const newSchedule: ArrivalSchedule = {
       id: `SCH-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       poId: currentPo.id,
@@ -1932,13 +1904,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
-    if (poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO) {
-      setCreateError(
-        `Total data (${poScheduleCount + multiRows.length}) melebihi kuota maksimal ${MAX_SCHEDULES_PER_PO} data untuk PO ini.`
-      );
-      return;
-    }
-
     const timestamp = `${Date.now()}`;
     const newSchedules: ArrivalSchedule[] = multiRows.map((row, idx) => ({
       id: `SCH-${timestamp}-${(idx + 1).toString().padStart(2, '0')}`,
@@ -1967,12 +1932,9 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
               <Calendar className="w-5 h-5 text-amber-600 shrink-0" />
               Jadwal Pengiriman Batubara (Real-Time ETA Dispatch)
             </h2>
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-300">
-              Maks. {MAX_SCHEDULES_PER_PO} Data / PO
-            </span>
           </div>
           <p className="text-xs text-slate-600 mt-1">
-            Monitoring perkiraan waktu tiba (ETA) pengiriman batubara per PO dari tambang/pelabuhan. Setiap PO dapat menampung maksimal {MAX_SCHEDULES_PER_PO} data pengiriman.
+            Monitoring perkiraan waktu tiba (ETA) pengiriman batubara per PO dari tambang/pelabuhan sesuai kuota tonase PO aktif.
           </p>
         </div>
 
@@ -2921,7 +2883,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                                 ? 'bg-white/90 text-amber-950 border-amber-400/90'
                                 : 'bg-slate-100 text-slate-700 border-slate-300'
                             }`}
-                            title={`Data ke-${poIndex >= 0 ? poIndex + 1 : 1} dari total ${poTotal} data di PO ini (maksimal ${MAX_SCHEDULES_PER_PO})`}
+                            title={`Data ke-${poIndex >= 0 ? poIndex + 1 : 1} dari total ${poTotal} data di PO ini`}
                           >
                             #{poIndex >= 0 ? poIndex + 1 : 1}/{poTotal}
                           </span>
@@ -3137,7 +3099,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   Input Jadwal Pengiriman
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Maksimal {MAX_SCHEDULES_PER_PO} data jadwal pengiriman dalam 1 Purchase Order (PO)
+                  Atur jadwal pengiriman batubara berdasarkan sisa kuota Purchase Order (PO)
                 </p>
               </div>
             </div>
@@ -3161,7 +3123,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                 {(() => {
                   const poSelectorState = !hasSelectedPo
                     ? 'is-unselected'
-                    : isPoClosedByMinQuota || isAllQuotaScheduled || isQuotaFull
+                    : isPoClosedByMinQuota || isAllQuotaScheduled
                       ? 'is-blocked'
                       : 'is-selected';
                   return (
@@ -3213,8 +3175,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                               -- WAJIB PILIH PURCHASE ORDER (PO) &amp; VENDOR TERLEBIH DAHULU --
                             </option>
                             {activePos.map((po) => {
-                              const count = schedules.filter((s) => s.poId === po.id).length;
-                              const isPoFull = count >= MAX_SCHEDULES_PER_PO;
                               const actualRemKg = getPoRemainingQuotaKg(po);
                               const baseAvailKg = getPoBaseAvailableKg(po);
                               const isSelectedOption = po.id === selectedPoId;
@@ -3225,15 +3185,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                               const liveEstRits = Math.floor(liveRemKg / STANDARD_RIT_KG);
                               const isPoClosedMin = actualRemKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
                               const isPoAllScheduled = !isPoClosedMin && baseAvailKg < MIN_PO_REMAINING_FOR_SCHEDULE_KG;
-                              const statusTag = isPoFull
-                                ? `${count}/${MAX_SCHEDULES_PER_PO} Data - PENUH`
-                                : isPoClosedMin
-                                  ? 'PO CLOSE (< 33 T)'
-                                  : isPoAllScheduled
-                                    ? 'Est. 0 Rit - Terjadwal Penuh'
-                                    : isSelectedOption && multiRows.length > 0
-                                      ? `Est. ${liveEstRits} Rit · Input ${multiRows.length}/${baseEstRits} Rit`
-                                      : `Est. ${liveEstRits} Rit @ 33 T`;
+                              const statusTag = isPoClosedMin
+                                ? 'PO CLOSE (< 33 T)'
+                                : isPoAllScheduled
+                                  ? 'Est. 0 Rit - Terjadwal Penuh'
+                                  : isSelectedOption && multiRows.length > 0
+                                    ? `Est. ${liveEstRits} Rit · Input ${multiRows.length}/${baseEstRits} Rit`
+                                    : `Est. ${liveEstRits} Rit @ 33 T`;
                               const shownRemKg = isPoClosedMin ? actualRemKg : liveRemKg;
                               return (
                                 <option key={po.id} value={po.id}>
@@ -3282,9 +3240,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                           ? '0 Rit Tersisa (DITUTUP / CLOSE)'
                           : isAllQuotaScheduled
                             ? `0 Rit Tersisa · Semua Kuota Sudah Terjadwal (${poBaseAvailableKg.toLocaleString('id-ID')} Kg)`
-                            : isQuotaFull
-                              ? `${poScheduleCount}/${MAX_SCHEDULES_PER_PO} KUOTA SLOT PENUH`
-                              : `Est. ${poLiveRemainingRits} Rit Tersisa · Input ${multiRows.length}/${maxSchedulableRits} Rit`}
+                            : `Est. ${poLiveRemainingRits} Rit Tersisa · Input ${multiRows.length}/${maxSchedulableRits} Rit`}
                       </span>
                     </div>
                   </div>
@@ -3336,13 +3292,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       </span>
                     </div>
                   )}
-
-                  {isQuotaFull && (
-                    <p className="text-[11px] text-rose-400 font-medium flex items-center gap-1 mt-1">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      Batas maksimal {MAX_SCHEDULES_PER_PO} data jadwal kedatangan untuk PO ini sudah tercapai ({MAX_SCHEDULES_PER_PO}/{MAX_SCHEDULES_PER_PO}). Anda tidak dapat menambah jadwal lagi pada PO ini.
-                    </p>
-                  )}
                 </div>
                 )}
               </div>
@@ -3382,7 +3331,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     <button
                       type="button"
                       onClick={() => handleAddMultiRow()}
-                      disabled={poLiveRemainingKg < STANDARD_RIT_KG || multiRows.length >= remainingQuota || isSchedulingBlocked}
+                      disabled={poLiveRemainingKg < STANDARD_RIT_KG || isSchedulingBlocked}
                       className="px-2.5 py-1 bg-white hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed text-slate-800 text-xs font-semibold rounded border border-slate-300 transition-colors flex items-center gap-1 shadow-xs cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5 text-amber-600" />
@@ -3670,7 +3619,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         onClick={handleManualAppendRows}
                         disabled={
                           poLiveRemainingKg < Math.max(1, Number(manualConfig.tonnageKg || STANDARD_RIT_KG)) ||
-                          multiRows.length >= remainingQuota ||
                           isSchedulingBlocked
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 border border-slate-300 text-xs font-semibold rounded-lg transition-colors shadow-xs cursor-pointer"
@@ -3735,7 +3683,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       <button
                         type="button"
                         onClick={handleApplyTwoRitSplit}
-                        disabled={remainingQuota < 2 || isSchedulingBlocked}
+                        disabled={isSchedulingBlocked}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-sky-100 disabled:opacity-50 disabled:cursor-not-allowed text-sky-900 border border-sky-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                         title="Buat 2 baris terpisah di hari yang sama (Pagi & Siang) agar bisa Check-In Security per truk"
                       >
@@ -3825,7 +3773,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                                 type="button"
                                 onClick={() => handleDuplicateMultiRow(row.id)}
                                 disabled={
-                                  multiRows.length >= remainingQuota ||
                                   poLiveRemainingKg < Math.max(1, Number(row.estimatedTonnage || STANDARD_RIT_KG)) ||
                                   isSchedulingBlocked
                                 }
@@ -3968,14 +3915,12 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   disabled={
                     isSchedulingBlocked ||
                     multiRows.length === 0 ||
-                    draftScheduledKg > poBaseAvailableKg ||
-                    poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO
+                    draftScheduledKg > poBaseAvailableKg
                   }
                   className={`px-5 py-2 font-bold text-xs rounded-lg transition-colors shadow-xs flex items-center gap-1.5 cursor-pointer ${
                     isSchedulingBlocked ||
                     multiRows.length === 0 ||
-                    draftScheduledKg > poBaseAvailableKg ||
-                    poScheduleCount + multiRows.length > MAX_SCHEDULES_PER_PO
+                    draftScheduledKg > poBaseAvailableKg
                       ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
                       : 'bg-amber-500 hover:bg-amber-600 text-slate-950'
                   }`}
