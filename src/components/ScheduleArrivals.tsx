@@ -598,7 +598,47 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     return undefined;
   };
 
-  // Status kedatangan efektif (otomatis mengikuti alur transaksi operasional bila sudah check-in)
+  // Tanggal Hari Ini (waktu lokal perangkat, otomatis refresh jika berganti hari)
+  const getLocalTodayKey = (): string => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getLocalTodayKey());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const currentKey = getLocalTodayKey();
+      setTodayDateKey((prev) => (prev === currentKey ? prev : currentKey));
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const extractEtaDateKey = (raw?: string): string => {
+    if (!raw) return '';
+    const trimmed = raw.trim();
+    const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) {
+      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    }
+    const idMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (idMatch) {
+      return `${idMatch[3]}-${idMatch[2].padStart(2, '0')}-${idMatch[1].padStart(2, '0')}`;
+    }
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      const y = parsed.getFullYear();
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      const d = String(parsed.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+    return '';
+  };
+
+  // Status kedatangan efektif (otomatis mengikuti transaksi operasional & perbandingan Tgl ETA vs hari ini)
   const getEffectiveScheduleStatus = (sch: ArrivalSchedule): string => {
     if (sch.status === 'CANCELLED') return 'CANCELLED';
     const linkedTx = getLinkedTransaction(sch);
@@ -610,13 +650,14 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     if (sch.status && sch.status !== 'ON_WAY' && sch.status !== 'SCHEDULED' && sch.status !== 'OVERDUE') {
       return sch.status;
     }
-    if (sch.status === 'OVERDUE') return 'OVERDUE';
-    if (sch.etaDateTime) {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const etaStr = sch.etaDateTime.includes('T') ? sch.etaDateTime.split('T')[0] : sch.etaDateTime;
-      if (etaStr < todayStr) return 'OVERDUE';
+    const etaKey = extractEtaDateKey(sch.etaDateTime);
+    if (etaKey) {
+      if (etaKey < todayDateKey) return 'OVERDUE';
+      if (etaKey === todayDateKey) return 'ON_WAY';
+      return 'SCHEDULED';
     }
-    return sch.status || 'ON_WAY';
+    if (sch.status === 'OVERDUE') return 'OVERDUE';
+    return sch.status || 'SCHEDULED';
   };
 
   // Helper to detect if a schedule is overdue (past ETA date and hasn't arrived)
@@ -682,8 +723,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
         };
       default:
         return {
-          label: 'Terjadwal',
-          badgeStyle: 'text-slate-700 bg-slate-100 border-slate-300 font-semibold',
+          label: 'Wait Progress',
+          badgeStyle: 'text-amber-800 bg-amber-50 border-amber-300 font-semibold',
         };
     }
   };
@@ -715,45 +756,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   // Urutan Tanggal ETA: default 'desc' (tanggal ETA paling akhir/terbaru di posisi atas)
   const [etaSortDir, setEtaSortDir] = useState<'desc' | 'asc'>('desc');
 
-  // Tanggal Hari Ini (waktu lokal perangkat, otomatis refresh jika berganti hari)
-  const getLocalTodayKey = (): string => {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  };
-
-  const [todayDateKey, setTodayDateKey] = useState<string>(() => getLocalTodayKey());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      const currentKey = getLocalTodayKey();
-      setTodayDateKey((prev) => (prev === currentKey ? prev : currentKey));
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const extractEtaDateKey = (raw?: string): string => {
-    if (!raw) return '';
-    const trimmed = raw.trim();
-    const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) {
-      return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
-    }
-    const idMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (idMatch) {
-      return `${idMatch[3]}-${idMatch[2].padStart(2, '0')}-${idMatch[1].padStart(2, '0')}`;
-    }
-    const parsed = new Date(trimmed);
-    if (!Number.isNaN(parsed.getTime())) {
-      const y = parsed.getFullYear();
-      const m = String(parsed.getMonth() + 1).padStart(2, '0');
-      const d = String(parsed.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-    return '';
-  };
+  // Tanggal hari ini (todayDateKey) & extractEtaDateKey sudah didefinisikan di atas untuk getEffectiveScheduleStatus
 
   const isScheduleEtaToday = (sch: ArrivalSchedule): boolean => {
     const effStatus = getEffectiveScheduleStatus(sch);
@@ -2394,7 +2397,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                 statusFilter === 'SCHEDULED' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
               }`}
             >
-              Terjadwal ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length})
+              Wait Progress ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length})
             </button>
             <button
               type="button"
@@ -2788,7 +2791,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   >
                     <option value="">Semua Status</option>
                     <option value="ON_WAY">On Progress</option>
-                    <option value="SCHEDULED">Terjadwal</option>
+                    <option value="SCHEDULED">Wait Progress</option>
                     <option value="ARRIVED_GATE">Tiba di Pos Security</option>
                     <option value="TIMBANG_MASUK">Timbang Masuk (Gross)</option>
                     <option value="BONGKAR">Bongkar di Stockpile</option>
@@ -4241,7 +4244,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-500 font-semibold"
                     >
                       <option value="ON_WAY">On Progress (ON_WAY)</option>
-                      <option value="SCHEDULED">Terjadwal (SCHEDULED)</option>
+                      <option value="SCHEDULED">Wait Progress (SCHEDULED)</option>
                       <option value="ARRIVED_GATE">Tiba di Pos Security (ARRIVED_GATE)</option>
                       <option value="TIMBANG_MASUK">Timbang Masuk / Gross (TIMBANG_MASUK)</option>
                       <option value="BONGKAR">Bongkar di Stockpile (BONGKAR)</option>
