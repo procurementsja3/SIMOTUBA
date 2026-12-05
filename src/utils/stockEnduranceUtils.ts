@@ -305,6 +305,7 @@ export interface StockVsUsagePoint {
   fullLabel: string;
   incomingTons: number;
   usageTons: number;
+  adjustmentTons?: number;
   stockBalanceTons: number;
   isBelowSafety: boolean;
   hasHistoricalOpeningGap?: boolean;
@@ -404,6 +405,7 @@ export function buildStockVsUsageSeries(
 ): StockVsUsageSeriesResult {
   const incomingByDateKg = new Map<string, number>();
   const usageByDateKg = new Map<string, number>();
+  const rawReconciliationByDateKg = new Map<string, number>();
 
   completedTransactions.forEach((tx) => {
     const kg = getTxNettoKg(tx);
@@ -417,16 +419,74 @@ export function buildStockVsUsageSeries(
     incomingByDateKg.set(key, (incomingByDateKg.get(key) || 0) + kg);
   });
 
+  const addDistributedRecordKg = (targetMap: Map<string, number>, rec: CoalOutgoingRecord, kg: number) => {
+    if (rec.periodStartDate && rec.periodEndDate && rec.periodStartDate !== rec.periodEndDate) {
+      const start = parseLocalYmd(rec.periodStartDate);
+      const end = parseLocalYmd(rec.periodEndDate);
+      if (start && end && end >= start) {
+        const spanDays = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+        if (spanDays > 1 && spanDays <= 366) {
+          const perDayKg = kg / spanDays;
+          const cursor = new Date(start);
+          for (let i = 0; i < spanDays; i++) {
+            const dKey = formatLocalYmd(cursor);
+            targetMap.set(dKey, (targetMap.get(dKey) || 0) + perDayKg);
+            cursor.setDate(cursor.getDate() + 1);
+          }
+          return;
+        }
+      }
+    }
+    const key = extractDateKey(rec.date);
+    if (!key) return;
+    targetMap.set(key, (targetMap.get(key) || 0) + kg);
+  };
+
   coalOutgoing.forEach((rec) => {
     const kg = getRecordKg(rec);
     if (kg <= 0) return;
-    const key = extractDateKey(rec.date);
-    if (!key) return;
-    usageByDateKg.set(key, (usageByDateKg.get(key) || 0) + kg);
+    if (isStockReconciliationRecord(rec)) {
+      addDistributedRecordKg(rawReconciliationByDateKg, rec, kg);
+    } else {
+      addDistributedRecordKg(usageByDateKg, rec, kg);
+    }
   });
 
-  const allDateKeys = Array.from(
+  const genuineDateKeys = Array.from(
     new Set<string>([...incomingByDateKg.keys(), ...usageByDateKg.keys()])
+  ).sort();
+  const firstGenuineDateKey = genuineDateKeys.length > 0 ? genuineDateKeys[0] : null;
+
+  // Penyesuaian saldo (Stock Opname / Samakan Saldo) yang tercatat sebelum tanggal penerimaan/pemakaian pertama
+  // digabungkan ke akhir rentang penyesuaian agar tidak memicu minggu/bulan kosong bernilai 0 sebelum stok masuk.
+  const adjustmentByDateKg = new Map<string, number>();
+  if (rawReconciliationByDateKg.size > 0) {
+    if (firstGenuineDateKey) {
+      const reconKeysOnOrAfterStart = Array.from(rawReconciliationByDateKg.keys())
+        .filter((k) => k >= firstGenuineDateKey)
+        .sort();
+      const anchorKey =
+        reconKeysOnOrAfterStart.length > 0
+          ? reconKeysOnOrAfterStart[reconKeysOnOrAfterStart.length - 1]
+          : firstGenuineDateKey;
+
+      rawReconciliationByDateKg.forEach((kg, dKey) => {
+        const targetKey = dKey < firstGenuineDateKey ? anchorKey : dKey;
+        adjustmentByDateKg.set(targetKey, (adjustmentByDateKg.get(targetKey) || 0) + kg);
+      });
+    } else {
+      rawReconciliationByDateKg.forEach((kg, dKey) => {
+        adjustmentByDateKg.set(dKey, (adjustmentByDateKg.get(dKey) || 0) + kg);
+      });
+    }
+  }
+
+  const allDateKeys = Array.from(
+    new Set<string>([
+      ...incomingByDateKg.keys(),
+      ...usageByDateKg.keys(),
+      ...adjustmentByDateKg.keys(),
+    ])
   ).sort();
 
   if (allDateKeys.length === 0) {
@@ -483,7 +543,8 @@ export function buildStockVsUsageSeries(
   const dailyRecords = fullTimelineKeys.map((dateKey) => {
     const inKg = incomingByDateKg.get(dateKey) || 0;
     const outKg = usageByDateKg.get(dateKey) || 0;
-    runningBalanceKg += inKg - outKg;
+    const adjKg = adjustmentByDateKg.get(dateKey) || 0;
+    runningBalanceKg += inKg - outKg - adjKg;
 
     const d = parseLocalYmd(dateKey);
     const shortLabel = d
@@ -506,6 +567,7 @@ export function buildStockVsUsageSeries(
       date: d,
       inKg,
       outKg,
+      adjKg,
       closingBalanceKg: runningBalanceKg,
       point: {
         dateKey,
@@ -513,6 +575,7 @@ export function buildStockVsUsageSeries(
         fullLabel,
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
+        adjustmentTons: Number((adjKg / 1000).toFixed(2)),
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
@@ -531,7 +594,10 @@ export function buildStockVsUsageSeries(
     let runningKg = 0;
     allDateKeys.forEach((dateKey) => {
       if (dateKey < startKeyDaily) {
-        runningKg += (incomingByDateKg.get(dateKey) || 0) - (usageByDateKg.get(dateKey) || 0);
+        runningKg +=
+          (incomingByDateKg.get(dateKey) || 0) -
+          (usageByDateKg.get(dateKey) || 0) -
+          (adjustmentByDateKg.get(dateKey) || 0);
       }
     });
 
@@ -541,7 +607,8 @@ export function buildStockVsUsageSeries(
       const key = formatLocalYmd(cursor);
       const inKg = incomingByDateKg.get(key) || 0;
       const outKg = usageByDateKg.get(key) || 0;
-      runningKg += inKg - outKg;
+      const adjKg = adjustmentByDateKg.get(key) || 0;
+      runningKg += inKg - outKg - adjKg;
       const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
       dailyPoints.push({
         dateKey: key,
@@ -554,6 +621,7 @@ export function buildStockVsUsageSeries(
         }),
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
+        adjustmentTons: Number((adjKg / 1000).toFixed(2)),
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
@@ -589,7 +657,10 @@ export function buildStockVsUsageSeries(
       let runningKg = 0;
       allDateKeys.forEach((dateKey) => {
         if (dateKey < startKey1M) {
-          runningKg += (incomingByDateKg.get(dateKey) || 0) - (usageByDateKg.get(dateKey) || 0);
+          runningKg +=
+            (incomingByDateKg.get(dateKey) || 0) -
+            (usageByDateKg.get(dateKey) || 0) -
+            (adjustmentByDateKg.get(dateKey) || 0);
         }
       });
 
@@ -599,7 +670,8 @@ export function buildStockVsUsageSeries(
         const key = formatLocalYmd(cursor);
         const inKg = incomingByDateKg.get(key) || 0;
         const outKg = usageByDateKg.get(key) || 0;
-        runningKg += inKg - outKg;
+        const adjKg = adjustmentByDateKg.get(key) || 0;
+        runningKg += inKg - outKg - adjKg;
         const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
         points1M.push({
           dateKey: key,
@@ -612,6 +684,7 @@ export function buildStockVsUsageSeries(
           }),
           incomingTons: Number((inKg / 1000).toFixed(2)),
           usageTons: Number((outKg / 1000).toFixed(2)),
+          adjustmentTons: Number((adjKg / 1000).toFixed(2)),
           stockBalanceTons,
           isBelowSafety:
             stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
@@ -645,17 +718,20 @@ export function buildStockVsUsageSeries(
 
     const monthInKg = new Map<string, number>();
     const monthOutKg = new Map<string, number>();
+    const monthAdjKg = new Map<string, number>();
     let runningKg = 0;
 
     allDateKeys.forEach((dateKey) => {
       const mKey = dateKey.slice(0, 7);
       const inKg = incomingByDateKg.get(dateKey) || 0;
       const outKg = usageByDateKg.get(dateKey) || 0;
+      const adjKg = adjustmentByDateKg.get(dateKey) || 0;
       if (mKey < startMonthKey) {
-        runningKg += inKg - outKg;
+        runningKg += inKg - outKg - adjKg;
       } else {
         monthInKg.set(mKey, (monthInKg.get(mKey) || 0) + inKg);
         monthOutKg.set(mKey, (monthOutKg.get(mKey) || 0) + outKg);
+        monthAdjKg.set(mKey, (monthAdjKg.get(mKey) || 0) + adjKg);
       }
     });
 
@@ -665,7 +741,8 @@ export function buildStockVsUsageSeries(
       const mKey = `${mDate.getFullYear()}-${String(mDate.getMonth() + 1).padStart(2, '0')}`;
       const inKg = monthInKg.get(mKey) || 0;
       const outKg = monthOutKg.get(mKey) || 0;
-      runningKg += inKg - outKg;
+      const adjKg = monthAdjKg.get(mKey) || 0;
+      runningKg += inKg - outKg - adjKg;
       const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
       monthlyPoints.push({
         dateKey: mKey,
@@ -673,6 +750,7 @@ export function buildStockVsUsageSeries(
         fullLabel: mDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
+        adjustmentTons: Number((adjKg / 1000).toFixed(2)),
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
@@ -704,6 +782,7 @@ export function buildStockVsUsageSeries(
 
     const monthInKg = new Map<string, number>();
     const monthOutKg = new Map<string, number>();
+    const monthAdjKg = new Map<string, number>();
     let runningKg = 0;
     let maxDataMonthIdx = 0;
 
@@ -711,12 +790,14 @@ export function buildStockVsUsageSeries(
       const y = Number(dateKey.slice(0, 4));
       const inKg = incomingByDateKg.get(dateKey) || 0;
       const outKg = usageByDateKg.get(dateKey) || 0;
+      const adjKg = adjustmentByDateKg.get(dateKey) || 0;
       if (y < targetYear) {
-        runningKg += inKg - outKg;
+        runningKg += inKg - outKg - adjKg;
       } else if (dateKey.startsWith(yearPrefix)) {
         const mKey = dateKey.slice(0, 7);
         monthInKg.set(mKey, (monthInKg.get(mKey) || 0) + inKg);
         monthOutKg.set(mKey, (monthOutKg.get(mKey) || 0) + outKg);
+        monthAdjKg.set(mKey, (monthAdjKg.get(mKey) || 0) + adjKg);
         const mIdx = Number(dateKey.slice(5, 7)) - 1;
         if (Number.isFinite(mIdx) && mIdx > maxDataMonthIdx) {
           maxDataMonthIdx = mIdx;
@@ -737,7 +818,8 @@ export function buildStockVsUsageSeries(
       const mKey = `${targetYear}-${String(m + 1).padStart(2, '0')}`;
       const inKg = monthInKg.get(mKey) || 0;
       const outKg = monthOutKg.get(mKey) || 0;
-      runningKg += inKg - outKg;
+      const adjKg = monthAdjKg.get(mKey) || 0;
+      runningKg += inKg - outKg - adjKg;
       const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
       yearlyMonthlyPoints.push({
         dateKey: mKey,
@@ -745,6 +827,7 @@ export function buildStockVsUsageSeries(
         fullLabel: mDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
+        adjustmentTons: Number((adjKg / 1000).toFixed(2)),
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),
@@ -774,6 +857,7 @@ export function buildStockVsUsageSeries(
       fullLabel: string;
       inKg: number;
       outKg: number;
+      adjKg: number;
       closingBalanceKg: number;
     }
 
@@ -819,6 +903,7 @@ export function buildStockVsUsageSeries(
       if (existing) {
         existing.inKg += rec.inKg;
         existing.outKg += rec.outKg;
+        existing.adjKg += rec.adjKg;
         existing.closingBalanceKg = rec.closingBalanceKg;
       } else {
         buckets.set(key, {
@@ -827,6 +912,7 @@ export function buildStockVsUsageSeries(
           fullLabel,
           inKg: rec.inKg,
           outKg: rec.outKg,
+          adjKg: rec.adjKg,
           closingBalanceKg: rec.closingBalanceKg,
         });
       }
@@ -840,6 +926,7 @@ export function buildStockVsUsageSeries(
         fullLabel: b.fullLabel,
         incomingTons: Number((b.inKg / 1000).toFixed(2)),
         usageTons: Number((b.outKg / 1000).toFixed(2)),
+        adjustmentTons: Number((b.adjKg / 1000).toFixed(2)),
         stockBalanceTons,
         isBelowSafety:
           stockBalanceTons <= 0 || (safetyStockTons > 0 && stockBalanceTons <= safetyStockTons),

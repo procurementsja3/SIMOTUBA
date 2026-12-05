@@ -691,6 +691,19 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                         </span>
                       </div>
                     )}
+                    {(activeCoord.point.adjustmentTons || 0) > 0 && (
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                        <span className="font-sans text-slate-500">Penyesuaian Saldo</span>
+                        <span className="font-bold text-amber-700">
+                          -
+                          {(activeCoord.point.adjustmentTons || 0).toLocaleString('id-ID', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          Ton
+                        </span>
+                      </div>
+                    )}
                     {activeCoord.point.hasHistoricalOpeningGap && (
                       <div className="pt-1 border-t border-slate-100 font-sans text-[10px] leading-snug text-slate-500">
                         Pengeluaran tercatat sebelum data penerimaan masuk di sistem (saldo dibulatkan minimal 0,00 Ton).
