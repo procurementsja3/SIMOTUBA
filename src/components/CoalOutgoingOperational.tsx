@@ -259,7 +259,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const PAGE_SIZE = 5;
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  const RECAP_PAGE_SIZE = 10;
+  const RECAP_PAGE_SIZE = 5;
   const [recapCurrentPage, setRecapCurrentPage] = useState<number>(1);
 
   const [recapPeriod, setRecapPeriod] = useState<'MINGGUAN' | 'BULANAN' | 'TAHUNAN'>('MINGGUAN');
@@ -2238,7 +2238,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                 </tfoot>
               </table>
 
-              {/* Pagination Bar Rekap Periode (10 data per halaman) */}
+              {/* Pagination Bar Rekap Periode (5 data per halaman) */}
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-slate-50 border-t border-slate-300 text-xs">
                 <div className="text-slate-600 font-mono-num">
                   Menampilkan <strong className="text-slate-900">{recapStartIndex + 1}</strong>–<strong className="text-slate-900">{recapEndIndex}</strong> dari <strong className="text-slate-900">{periodicBoilerRecap.rows.length}</strong> periode
