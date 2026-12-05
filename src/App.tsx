@@ -32,6 +32,10 @@ import {
 } from './utils/supplierUtils';
 import { normalizeSchedulesWeightTo33k } from './utils/scheduleWeightUtils';
 import {
+  mapTransactionStatusToScheduleStatus,
+  reconcileSchedulesWithTransactions,
+} from './utils/scheduleSyncUtils';
+import {
   sanitizePurchaseOrdersForRemovedPo,
   sanitizeSchedulesForRemovedPo,
   sanitizeTransactionsForRemovedPo,
@@ -274,8 +278,14 @@ export default function App() {
   // Load initial local cache + connect silently to simotuba-bb Firestore with auto-reconnect & tab-focus refresh
   useEffect(() => {
     const localPos = storageService.getPurchaseOrders();
-    const localSchs = storageService.getSchedules();
+    const localRawSchs = storageService.getSchedules();
     const localTxs = storageService.getTransactions();
+    const localReconciled = reconcileSchedulesWithTransactions(localRawSchs, localTxs);
+    const localSchs = localReconciled.items;
+    if (localReconciled.changedIds.length > 0) {
+      storageService.saveSchedules(localSchs);
+      storageService.markLocalUpserts('schedule', localReconciled.changedIds);
+    }
 
     setPurchaseOrders(localPos);
     setSchedules(localSchs);
@@ -360,8 +370,9 @@ export default function App() {
       const txMerge = storageService.mergeCloudCollection('transaction', cloudTxNorm.items, latestLocalTxs);
 
       const nextPosMerged = sortPos(poMerge.merged);
-      const nextSchsMerged = sortSchedules(schMerge.merged);
       const nextTxsMerged = sortTransactions(txMerge.merged);
+      const schReconciled = reconcileSchedulesWithTransactions(schMerge.merged, nextTxsMerged);
+      const nextSchsMerged = sortSchedules(schReconciled.items);
 
       setPurchaseOrders(nextPosMerged);
       storageService.savePurchaseOrders(nextPosMerged);
@@ -384,8 +395,11 @@ export default function App() {
       if (cloudPoNorm.changedIds.length > 0) {
         storageService.markLocalUpserts('po', cloudPoNorm.changedIds);
       }
-      if (cloudSchChangedIds.length > 0) {
-        storageService.markLocalUpserts('schedule', cloudSchChangedIds);
+      const allSchUpsertIds = Array.from(
+        new Set([...cloudSchChangedIds, ...schReconciled.changedIds])
+      );
+      if (allSchUpsertIds.length > 0) {
+        storageService.markLocalUpserts('schedule', allSchUpsertIds);
       }
       if (cloudTxNorm.changedIds.length > 0) {
         storageService.markLocalUpserts('transaction', cloudTxNorm.changedIds);
@@ -440,18 +454,24 @@ export default function App() {
           onSchedules: (nextSchs) => {
             if (isDisposed) return;
             const latestLocal = storageService.getSchedules();
+            const latestTxs = storageService.getTransactions();
             const cleaned = sanitizeSchedulesForRemovedPo(nextSchs);
             const supplierNorm = normalizeSchedulesSupplier(cleaned.items);
             const weightNorm = normalizeSchedulesWeightTo33k(supplierNorm.items);
-            const changedIds = Array.from(
-              new Set([...supplierNorm.changedIds, ...weightNorm.changedIds])
-            );
             const { merged } = storageService.mergeCloudCollection(
               'schedule',
               weightNorm.items,
               latestLocal
             );
-            const sorted = sortSchedules(merged);
+            const reconciled = reconcileSchedulesWithTransactions(merged, latestTxs);
+            const changedIds = Array.from(
+              new Set([
+                ...supplierNorm.changedIds,
+                ...weightNorm.changedIds,
+                ...reconciled.changedIds,
+              ])
+            );
+            const sorted = sortSchedules(reconciled.items);
             setSchedules(sorted);
             storageService.saveSchedules(sorted);
             if (changedIds.length > 0) {
@@ -468,6 +488,15 @@ export default function App() {
             const sorted = sortTransactions(merged);
             setTransactions(sorted);
             storageService.saveTransactions(sorted);
+            const latestSchs = storageService.getSchedules();
+            const reconciled = reconcileSchedulesWithTransactions(latestSchs, sorted);
+            if (reconciled.changedIds.length > 0) {
+              const sortedSchs = sortSchedules(reconciled.items);
+              setSchedules(sortedSchs);
+              storageService.saveSchedules(sortedSchs);
+              storageService.markLocalUpserts('schedule', reconciled.changedIds);
+              void flushPendingCloudSync();
+            }
           },
           onCoalOutgoing: (nextOut) => {
             if (isDisposed) return;
@@ -1708,7 +1737,7 @@ export default function App() {
     setActiveTab('security');
   };
 
-  // Helper to sync linked schedule locally
+  // Helper to sync linked schedule locally (status & actual scheduledDeliveryDate)
   const syncLinkedScheduleStatusLocal = (
     targetTx: CoalTransaction | undefined,
     nextStatus: ArrivalSchedule['status'],
@@ -1717,10 +1746,23 @@ export default function App() {
     if (!targetTx?.scheduleId) return currentSchedules;
     let changed = false;
     const nowIso = new Date().toISOString();
+    const rawTxDate = (targetTx.scheduledDeliveryDate || targetTx.suratJalanDate || '').slice(0, 10);
+    const validTxDate = /^\d{4}-\d{2}-\d{2}$/.test(rawTxDate) ? rawTxDate : '';
+
     const updatedSchedules = currentSchedules.map((s) => {
-      if (s.id === targetTx.scheduleId && s.status !== 'CANCELLED' && s.status !== nextStatus) {
-        changed = true;
-        return { ...s, status: nextStatus, updatedAt: nowIso };
+      if (s.id === targetTx.scheduleId && s.status !== 'CANCELLED') {
+        const statusNeedsUpdate = s.status !== nextStatus;
+        const currentEtaKey = (s.etaDateTime || '').slice(0, 10);
+        const etaNeedsUpdate = Boolean(validTxDate && currentEtaKey !== validTxDate);
+        if (statusNeedsUpdate || etaNeedsUpdate) {
+          changed = true;
+          return {
+            ...s,
+            status: nextStatus,
+            ...(etaNeedsUpdate ? { etaDateTime: validTxDate } : {}),
+            updatedAt: nowIso,
+          };
+        }
       }
       return s;
     });
@@ -2481,6 +2523,15 @@ export default function App() {
     }
     setTransactions(updatedTransactions);
     storageService.saveTransactions(updatedTransactions);
+    const updatedSchs = syncLinkedScheduleStatusLocal(
+      stampedTx,
+      mapTransactionStatusToScheduleStatus(stampedTx.status),
+      schedules
+    );
+    const linkedSchUpdated =
+      stampedTx.scheduleId && updatedSchs !== schedules
+        ? updatedSchs.find((s) => s.id === stampedTx.scheduleId) || null
+        : null;
     const nextLogs = appendLocalAuditLog(auditEntry);
 
     const updatedPoIfChanged = poDeltaUpdate
@@ -2491,12 +2542,16 @@ export default function App() {
         simotubaFirestoreService.saveTransactionBundle({
           transaction: stampedTx,
           po: updatedPoIfChanged,
+          schedule: linkedSchUpdated,
         }),
       `Revisi ${stampedTx.vehiclePlate}`,
       () => {
         storageService.markCloudUpsertsAcked('transaction', [stampedTx.id]);
         if (updatedPoIfChanged) {
           storageService.markCloudUpsertsAcked('po', [updatedPoIfChanged.id]);
+        }
+        if (linkedSchUpdated) {
+          storageService.markCloudUpsertsAcked('schedule', [linkedSchUpdated.id]);
         }
       }
     );
@@ -2509,10 +2564,11 @@ export default function App() {
       affectedTabs: [
         SHEET_TABS.TRANSACTIONS,
         ...(poDeltaUpdate ? [SHEET_TABS.PO] : []),
+        ...(linkedSchUpdated ? [SHEET_TABS.SCHEDULES] : []),
         SHEET_TABS.AUDIT,
       ],
       nextPos: updatedPos,
-      nextSchs: schedules,
+      nextSchs: updatedSchs,
       nextTxs: updatedTransactions,
       nextLogs,
     });
@@ -2535,8 +2591,13 @@ export default function App() {
   };
 
   // Queue Counts (QC-PA dihitung dari armada pasca Timbang Keluar yang belum diupdate PIC QC)
+  const linkedScheduleIds = new Set(
+    transactions.map((t) => t.scheduleId).filter((id): id is string => Boolean(id))
+  );
   const outstandingSchedulesCount = schedules.filter(
-    (s) => s.status === 'ON_WAY' || s.status === 'SCHEDULED' || s.status === 'OVERDUE'
+    (s) =>
+      !linkedScheduleIds.has(s.id) &&
+      (s.status === 'ON_WAY' || s.status === 'SCHEDULED' || s.status === 'OVERDUE')
   ).length;
   const queueCounts = {
     schedules: outstandingSchedulesCount,

@@ -534,9 +534,14 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
   };
 
   // Schedules ready for Gate In — urutkan kiriman hari ini & terdekat di posisi paling depan (Rit 1, Rit 2, dst.)
+  const linkedScheduleIds = new Set(
+    transactions.map((t) => t.scheduleId).filter((id): id is string => Boolean(id))
+  );
   const pendingSchedules = schedules
     .filter(
-      (s) => s.status === 'ON_WAY' || s.status === 'SCHEDULED' || s.status === 'OVERDUE'
+      (s) =>
+        !linkedScheduleIds.has(s.id) &&
+        (s.status === 'ON_WAY' || s.status === 'SCHEDULED' || s.status === 'OVERDUE')
     )
     .sort((a, b) => {
       const etaA = extractEtaDateKey(a.etaDateTime);

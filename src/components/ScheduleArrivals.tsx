@@ -26,7 +26,8 @@ import {
   ArrowDown,
   ArrowUp,
   FileDown,
-  FileText
+  FileText,
+  Eye
 } from 'lucide-react';
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction } from '../types/coal';
 import {
@@ -35,6 +36,7 @@ import {
   SchedulePdfItem,
 } from '../utils/scheduleArrivalsPdfUtils';
 import { extractRitNumberFromText } from '../utils/ritUtils';
+import { normalizeRitRemarksFormat } from '../utils/scheduleSyncUtils';
 import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
 
 interface SupplierColorTheme {
@@ -186,9 +188,21 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [createError, setCreateError] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [deletingSchedule, setDeletingSchedule] = useState<ArrivalSchedule | null>(null);
+  const [detailSchedule, setDetailSchedule] = useState<ArrivalSchedule | null>(null);
   const [inputMode, setInputMode] = useState<'MULTI'>('MULTI');
   const [isPdfDropdownOpen, setIsPdfDropdownOpen] = useState(false);
   const pdfDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!detailSchedule) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDetailSchedule(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [detailSchedule]);
 
   useEffect(() => {
     if (!isPdfDropdownOpen) return;
@@ -337,6 +351,19 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return `${d}/${m}/${y}`;
     }
     return dateStr;
+  };
+
+  const formatDateTimeDisplay = (dateStr?: string) => {
+    if (!dateStr) return '-';
+    const parsed = new Date(dateStr);
+    if (Number.isNaN(parsed.getTime())) return dateStr;
+    return parsed.toLocaleString('id-ID', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
   // Selected PO in Modal (starts empty unless opened directly for a specific PO so user must pick a PO vendor first)
@@ -1298,9 +1325,9 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   };
 
   const formatManualRemark = (prefix: string, ritNum: number): string => {
-    const trimmed = prefix.trim().toUpperCase();
+    const trimmed = normalizeRitRemarksFormat(prefix).toUpperCase();
     if (!trimmed) return `PENGIRIMAN BATUBARA RIT KE-${ritNum}`;
-    return /[-#\s]$/.test(trimmed) ? `${trimmed}${ritNum}` : `${trimmed} ${ritNum}`;
+    return /[-#]$/.test(trimmed) ? `${trimmed}${ritNum}` : `${trimmed} ${ritNum}`;
   };
 
   // Manual Generate / Replace entire draft schedule list with custom settings
@@ -1830,7 +1857,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       estimatedTonnage: nextWeightKg,
       estimatedTruckCount: Number(editScheduleData.estimatedTruckCount) || 1,
       status: editScheduleData.status,
-      remarks: editScheduleData.remarks.trim(),
+      remarks: normalizeRitRemarksFormat(editScheduleData.remarks),
     };
 
     if (onUpdateSchedule) {
@@ -1871,7 +1898,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       estimatedTruckCount: Number(singleFormData.estimatedTruckCount) || 1,
       originMine: singleFormData.originMine,
       status: 'ON_WAY',
-      remarks: singleFormData.remarks,
+      remarks: normalizeRitRemarksFormat(singleFormData.remarks),
     };
 
     onSaveSchedule(newSchedule);
@@ -1915,7 +1942,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       estimatedTruckCount: Number(row.estimatedTruckCount) || 1,
       originMine: currentPo.destinationStockpile || 'Pit Hauling',
       status: 'ON_WAY',
-      remarks: row.remarks || `PENGIRIMAN BATUBARA RIT KE-${poScheduleCount + idx + 1}`,
+      remarks: normalizeRitRemarksFormat(row.remarks) || `PENGIRIMAN BATUBARA RIT KE-${poScheduleCount + idx + 1}`,
     }));
 
     onSaveSchedule(newSchedules);
@@ -2979,31 +3006,40 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       </td>
 
                       <td className="py-2.5 px-2 text-center font-sans whitespace-nowrap">
-                        {isAdmin ? (
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditSchedule(sch)}
-                              className="inline-flex items-center gap-1 px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 font-semibold text-[11px] rounded-lg transition-colors shadow-2xs cursor-pointer"
-                              title="Revisi Estimasi Berat Muatan atau Rincian Jadwal Ini"
-                            >
-                              <Pencil className="w-3 h-3" />
-                              <span>Revisi</span>
-                            </button>
-                            {onDeleteSchedule && (
+                        <div className="flex items-center justify-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setDetailSchedule(sch)}
+                            className="inline-flex items-center gap-1 px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-semibold text-[11px] rounded-lg transition-colors shadow-2xs cursor-pointer"
+                            title="Lihat Rincian Data Jadwal & Realisasi Pengiriman"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Rincian</span>
+                          </button>
+                          {isAdmin && (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => setDeletingSchedule(sch)}
-                                className="inline-flex items-center gap-1 p-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-semibold text-xs rounded-lg transition-colors cursor-pointer"
-                                title="Hapus Jadwal (Kembalikan Kuota)"
+                                onClick={() => handleOpenEditSchedule(sch)}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 font-semibold text-[11px] rounded-lg transition-colors shadow-2xs cursor-pointer"
+                                title="Revisi Estimasi Berat Muatan atau Rincian Jadwal Ini"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Pencil className="w-3 h-3" />
+                                <span>Revisi</span>
                               </button>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400 font-medium">Read-only</span>
-                        )}
+                              {onDeleteSchedule && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingSchedule(sch)}
+                                  className="inline-flex items-center gap-1 p-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-semibold text-xs rounded-lg transition-colors cursor-pointer"
+                                  title="Hapus Jadwal (Kembalikan Kuota)"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -4263,6 +4299,408 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
           </div>
         </div>
       )}
+
+      {/* ===================== MODAL RINCIAN DATA JADWAL ===================== */}
+      {detailSchedule && (() => {
+        const badge = getScheduleStatusBadge(detailSchedule);
+        const linkedTx = getLinkedTransaction(detailSchedule);
+        const matchedPo = purchaseOrders.find(
+          (p) =>
+            p.id === detailSchedule.poId ||
+            (Boolean(detailSchedule.poNumber) &&
+              p.poNumber.trim().toUpperCase() === detailSchedule.poNumber.trim().toUpperCase())
+        );
+        const poSeq = poSequenceMap.get(detailSchedule.id);
+        const poIndex = poSeq ? poSeq.index : 0;
+        const poTotal = poSeq ? poSeq.total : 1;
+        const wkInfo = getScheduleWeekMeta(detailSchedule.etaDateTime);
+        const isTodayEta = isScheduleEtaToday(detailSchedule);
+        const isOverdue = isScheduleOverdue(detailSchedule);
+        const supplierColor = getSupplierColor(detailSchedule.supplierName);
+        const poRemaining = matchedPo
+          ? Math.max(0, Number(matchedPo.targetTonnage || 0) - Number(matchedPo.receivedTonnage || 0))
+          : null;
+
+        return (
+          <div
+            className="fixed inset-0 z-[55] flex items-center justify-center bg-black/65 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto"
+            onClick={() => setDetailSchedule(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="bg-white border border-slate-300 rounded-2xl max-w-3xl w-full shadow-2xl my-4 flex flex-col max-h-[92vh] overflow-hidden text-slate-900"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-slate-50 shrink-0">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 rounded-xl bg-amber-100 text-amber-800 border border-amber-300 shrink-0">
+                    <Eye className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
+                        Rincian Data Jadwal Pengiriman
+                      </h3>
+                      <span className={`px-2 py-0.5 text-[11px] rounded border ${badge.badgeStyle}`}>
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-slate-600 font-mono-num">
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-slate-300 font-bold text-slate-800">
+                        {detailSchedule.id}
+                      </span>
+                      <span>·</span>
+                      <span className="font-bold text-amber-800">
+                        PO {detailSchedule.poNumber} (#{poIndex >= 0 ? poIndex + 1 : 1}/{poTotal})
+                      </span>
+                      {wkInfo && (
+                        <>
+                          <span>·</span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 font-bold">
+                            Week {wkInfo.weekNumber}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailSchedule(null)}
+                  className="text-slate-500 hover:text-slate-800 p-1.5 rounded-lg hover:bg-slate-200/70 transition-colors cursor-pointer"
+                  title="Tutup rincian"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Scrollable Content */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+                {/* Section 1: Informasi Jadwal & PO */}
+                <div className="space-y-3">
+                  <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Informasi Jadwal &amp; Purchase Order (PO)</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+                    <div className="sm:col-span-2 lg:col-span-2">
+                      <div className="text-[11px] text-slate-500 font-medium mb-1">Vendor / Supplier</div>
+                      <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-bold text-xs ${supplierColor.tableBadge}`}>
+                        <Building2 className={`w-3.5 h-3.5 shrink-0 ${supplierColor.tableIcon}`} />
+                        <span>{detailSchedule.supplierName}</span>
+                        {matchedPo?.supplierCode && (
+                          <span className="font-mono-num text-[10px] opacity-80">
+                            ({matchedPo.supplierCode})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-1">Tanggal Estimasi Tiba (ETA)</div>
+                      <div className="font-mono-num font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                        <span>{formatDateOnly(detailSchedule.etaDateTime)}</span>
+                        {isTodayEta && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-extrabold uppercase">
+                            Hari Ini
+                          </span>
+                        )}
+                        {isOverdue && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                            Overdue
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Estimasi Muatan</div>
+                      <div className="font-mono-num font-bold text-emerald-800 text-sm">
+                        {Number(detailSchedule.estimatedTonnage || 0).toLocaleString('id-ID')} Kg
+                        <span className="text-xs font-semibold text-slate-500 ml-1.5">
+                          ({(Number(detailSchedule.estimatedTonnage || 0) / 1000).toFixed(2)} Ton)
+                        </span>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Estimasi Armada</div>
+                      <div className="font-mono-num font-bold text-slate-900">
+                        {detailSchedule.estimatedTruckCount || 1} Armada
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Periode Minggu</div>
+                      <div className="font-semibold text-slate-800">
+                        {wkInfo ? wkInfo.fullLabel : '-'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Asal Tambang / Pit</div>
+                      <div className="font-semibold text-slate-800">
+                        {detailSchedule.originMine || '-'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Stockpile Tujuan PO</div>
+                      <div className="font-semibold text-slate-800">
+                        {matchedPo?.destinationStockpile || '-'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Status PO</div>
+                      <div className="font-bold text-slate-800">
+                        {matchedPo ? matchedPo.status : '-'}
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2 lg:col-span-3 pt-2 border-t border-slate-200">
+                      <div className="text-[11px] text-slate-500 font-medium mb-0.5">Keterangan / Catatan Jadwal</div>
+                      <div className="font-medium text-slate-900 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                        {detailSchedule.remarks || '-'}
+                      </div>
+                    </div>
+
+                    {matchedPo && (
+                      <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200 font-mono-num">
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Target Kuota PO</div>
+                          <div className="font-bold text-slate-900">
+                            {Number(matchedPo.targetTonnage || 0).toLocaleString('id-ID')} Kg
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Sudah Diterima PO</div>
+                          <div className="font-bold text-emerald-700">
+                            {Number(matchedPo.receivedTonnage || 0).toLocaleString('id-ID')} Kg
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Sisa Kuota PO</div>
+                          <div className="font-bold text-amber-800">
+                            {(poRemaining ?? 0).toLocaleString('id-ID')} Kg
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Section 2: Realisasi Operasional Lapangan */}
+                <div className="space-y-3">
+                  <h4 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                    <Truck className="w-3.5 h-3.5 text-sky-600" />
+                    <span>Realisasi Operasional &amp; Timbangan Lapangan</span>
+                  </h4>
+
+                  {linkedTx ? (
+                    <div className="bg-sky-50/50 border border-sky-200 rounded-xl p-4 space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <div>
+                          <div className="text-[11px] text-slate-500 font-medium mb-0.5">No. Tiket &amp; Antrean</div>
+                          <div className="font-mono-num font-bold text-slate-900">
+                            {linkedTx.ticketNumber} · Antrean {linkedTx.queueNumber || '-'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500 font-medium mb-0.5">No. Polisi &amp; Transporter</div>
+                          <div className="font-bold text-slate-900">
+                            <span className="font-mono-num">{linkedTx.vehiclePlate}</span>
+                            {linkedTx.transporterName && (
+                              <span className="text-slate-600 font-medium"> · {linkedTx.transporterName}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500 font-medium mb-0.5">Driver &amp; No. Handphone</div>
+                          <div className="font-semibold text-slate-900">
+                            {linkedTx.driverName || '-'}
+                            {linkedTx.driverPhone && (
+                              <span className="block font-mono-num text-[11px] text-slate-600">
+                                {linkedTx.driverPhone}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500 font-medium mb-0.5">No. Surat Jalan</div>
+                          <div className="font-mono-num font-semibold text-slate-900">
+                            {linkedTx.suratJalanNumber || '-'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500 font-medium mb-0.5">Berat Surat Jalan</div>
+                          <div className="font-mono-num font-bold text-slate-900">
+                            {Number(linkedTx.suratJalanWeight || 0).toLocaleString('id-ID')} Kg
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500 font-medium mb-0.5">Stockpile Penempatan</div>
+                          <div className="font-semibold text-slate-900">
+                            {linkedTx.unloadingStockpile || linkedTx.assignedStockpile || '-'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Timbangan Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-3 border-t border-sky-200 font-mono-num">
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Timbang Gross</div>
+                          <div className="font-bold text-slate-900">
+                            {linkedTx.grossWeight > 0 ? `${linkedTx.grossWeight.toLocaleString('id-ID')} Kg` : '-'}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Timbang Tare</div>
+                          <div className="font-bold text-slate-900">
+                            {linkedTx.tareWeight > 0 ? `${linkedTx.tareWeight.toLocaleString('id-ID')} Kg` : '-'}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-emerald-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Berat Netto</div>
+                          <div className="font-bold text-emerald-700">
+                            {linkedTx.nettoWeight > 0
+                              ? `${linkedTx.nettoWeight.toLocaleString('id-ID')} Kg (${linkedTx.nettoTons.toFixed(2)} T)`
+                              : '-'}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
+                          <div className="text-[10px] font-sans text-slate-500">Selisih vs SJ</div>
+                          <div className={`font-bold ${linkedTx.weightDifference < 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+                            {linkedTx.nettoWeight > 0
+                              ? `${linkedTx.weightDifference > 0 ? '+' : ''}${linkedTx.weightDifference.toLocaleString('id-ID')} Kg`
+                              : '-'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* QC Info (if available) */}
+                      {(linkedTx.qcStatus || linkedTx.labResults) && (
+                        <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-sky-200 text-[11px]">
+                          <span className="font-bold text-slate-700">Hasil QC Lab:</span>
+                          {linkedTx.qcStatus && (
+                            <span className="px-2 py-0.5 rounded bg-white border border-slate-300 font-bold text-slate-800">
+                              {linkedTx.qcStatus}
+                            </span>
+                          )}
+                          {linkedTx.labResults && (
+                            <span className="font-mono-num text-slate-700">
+                              Kalori GAR: <strong>{linkedTx.labResults.calorieGAR} kcal/kg</strong> · TM:{' '}
+                              <strong>{linkedTx.labResults.totalMoisture}%</strong> · Ash:{' '}
+                              <strong>{linkedTx.labResults.ashContent}%</strong> · Sulfur:{' '}
+                              <strong>{linkedTx.labResults.totalSulfur}%</strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Operational Timestamps */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-sky-200 text-[11px]">
+                        <div>
+                          <span className="text-slate-500 block">Gate In (Security):</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatDateTimeDisplay(linkedTx.gateInTime)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">Timbang Masuk:</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatDateTimeDisplay(linkedTx.weighInTime)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">QC &amp; Sampling:</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatDateTimeDisplay(linkedTx.qcTime)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">Selesai Bongkar:</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatDateTimeDisplay(linkedTx.unloadingEndTime || linkedTx.unloadingStartTime)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">Timbang Keluar:</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatDateTimeDisplay(linkedTx.weighOutTime)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block">Gate Out (Selesai):</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatDateTimeDisplay(linkedTx.gateOutTime)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-slate-600 flex items-center gap-2.5">
+                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>
+                        Armada pada jadwal ini belum melakukan check-in di Pos Security, sehingga data realisasi timbangan dan surat jalan belum tersedia.
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Metadata Footer Info */}
+                {(detailSchedule.createdAt || detailSchedule.updatedAt || detailSchedule.createdBy) && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 pt-2 border-t border-slate-200">
+                    {detailSchedule.createdAt && (
+                      <span>
+                        Dibuat: <strong className="font-mono-num text-slate-700">{formatDateTimeDisplay(detailSchedule.createdAt)}</strong>
+                      </span>
+                    )}
+                    {detailSchedule.updatedAt && (
+                      <span>
+                        Diperbarui: <strong className="font-mono-num text-slate-700">{formatDateTimeDisplay(detailSchedule.updatedAt)}</strong>
+                      </span>
+                    )}
+                    {detailSchedule.createdBy && (
+                      <span>
+                        Oleh: <strong className="text-slate-700">{detailSchedule.createdBy}</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer Actions */}
+              <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50 shrink-0">
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailSchedule;
+                      setDetailSchedule(null);
+                      handleOpenEditSchedule(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 font-semibold text-xs rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Revisi Jadwal</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetailSchedule(null)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ===================== MODAL KONFIRMASI HAPUS JADWAL ===================== */}
       {deletingSchedule && (
