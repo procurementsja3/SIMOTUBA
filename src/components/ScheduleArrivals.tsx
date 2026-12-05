@@ -2348,76 +2348,115 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
       {/* Filter Tabs & Quick Action */}
       <div className="flex flex-col gap-2.5">
-        <div className="flex items-center gap-2 text-xs overflow-x-auto pb-1 scrollbar-none">
-          <span className="text-slate-400 shrink-0">Filter Status:</span>
-          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 shrink-0">
-            <button
-              type="button"
-              onClick={() => setStatusFilter('ALL')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'ALL' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Semua Jadwal ({schedules.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('ON_WAY')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'ON_WAY' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              On Progress ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'ON_WAY').length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('SCHEDULED')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'SCHEDULED' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Wait Progress ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('IN_PROCESS')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'IN_PROCESS' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Proses Operasional ({schedules.filter((s) => {
+        <div className="flex flex-wrap items-center gap-2.5 text-xs py-1">
+          <span className="text-slate-700 font-bold shrink-0">Filter Status:</span>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ALL')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'ALL'
+                ? 'bg-gradient-to-b from-amber-200 via-amber-300 to-amber-400/90 border-amber-500 border-b-amber-600 text-slate-950 font-bold shadow-[0_10px_20px_-5px_rgba(217,119,6,0.34),0_4px_8px_-2px_rgba(217,119,6,0.18),inset_0_1px_0_rgba(255,255,255,0.8)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-slate-800 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>Semua Jadwal</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/85 border border-slate-300/80 text-slate-900 shadow-2xs">
+              {schedules.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ON_WAY')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'ON_WAY'
+                ? 'bg-gradient-to-b from-sky-100 via-sky-200 to-sky-300/90 border-sky-500 border-b-sky-600 text-sky-950 font-bold shadow-[0_10px_20px_-5px_rgba(2,132,199,0.34),0_4px_8px_-2px_rgba(2,132,199,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-sky-900 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-sky-400 hover:border-b-sky-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>On Progress</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-sky-200 text-sky-900 shadow-2xs">
+              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'ON_WAY').length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('SCHEDULED')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'SCHEDULED'
+                ? 'bg-gradient-to-b from-amber-100 via-amber-200 to-amber-300/90 border-amber-500 border-b-amber-600 text-amber-950 font-bold shadow-[0_10px_20px_-5px_rgba(217,119,6,0.34),0_4px_8px_-2px_rgba(217,119,6,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-amber-900 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>Wait Progress</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-amber-200 text-amber-900 shadow-2xs">
+              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('IN_PROCESS')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'IN_PROCESS'
+                ? 'bg-gradient-to-b from-indigo-100 via-indigo-200 to-indigo-300/90 border-indigo-500 border-b-indigo-600 text-indigo-950 font-bold shadow-[0_10px_20px_-5px_rgba(79,70,229,0.32),0_4px_8px_-2px_rgba(79,70,229,0.16),inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-indigo-900 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-indigo-400 hover:border-b-indigo-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>Proses Operasional</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-indigo-200 text-indigo-900 shadow-2xs">
+              {schedules.filter((s) => {
                 const eff = getEffectiveScheduleStatus(s);
                 return OPERATIONAL_PROGRESS_STATUSES.has(eff) && eff !== 'COMPLETED' && eff !== 'REJECTED';
-              }).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('COMPLETED')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'COMPLETED' ? 'bg-emerald-500 text-slate-950 font-bold' : 'text-emerald-400 hover:text-emerald-300'
-              }`}
-            >
-              Selesai ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'COMPLETED').length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('OVERDUE')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'OVERDUE' ? 'bg-rose-500 text-white font-bold' : 'text-rose-400 hover:text-rose-300'
-              }`}
-            >
-              Lewat Jadwal ({schedules.filter((s) => isScheduleOverdue(s)).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('CANCELLED')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'CANCELLED' ? 'bg-slate-700 text-white font-bold' : 'text-slate-500 hover:text-slate-300'
-              }`}
-            >
-              Batal / No-Show ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'CANCELLED').length})
-            </button>
-          </div>
+              }).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('COMPLETED')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'COMPLETED'
+                ? 'bg-gradient-to-b from-emerald-100 via-emerald-200 to-emerald-300/90 border-emerald-500 border-b-emerald-600 text-emerald-950 font-bold shadow-[0_10px_20px_-5px_rgba(5,150,105,0.34),0_4px_8px_-2px_rgba(5,150,105,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-emerald-800 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-emerald-400 hover:border-b-emerald-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>Selesai</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-emerald-200 text-emerald-800 shadow-2xs">
+              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'COMPLETED').length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('OVERDUE')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'OVERDUE'
+                ? 'bg-gradient-to-b from-rose-100 via-rose-200 to-rose-300/90 border-rose-500 border-b-rose-600 text-rose-950 font-bold shadow-[0_10px_20px_-5px_rgba(225,29,72,0.34),0_4px_8px_-2px_rgba(225,29,72,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-rose-800 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-rose-400 hover:border-b-rose-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>Lewat Jadwal</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-rose-200 text-rose-800 shadow-2xs">
+              {schedules.filter((s) => isScheduleOverdue(s)).length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter('CANCELLED')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
+              statusFilter === 'CANCELLED'
+                ? 'bg-gradient-to-b from-slate-200 via-slate-300 to-slate-300 border-slate-500 border-b-slate-600 text-slate-950 font-bold shadow-[0_10px_20px_-5px_rgba(15,23,42,0.28),0_4px_8px_-2px_rgba(15,23,42,0.14),inset_0_1px_0_rgba(255,255,255,0.8)]'
+                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-slate-700 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-slate-400 hover:border-b-slate-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
+            }`}
+          >
+            <span>Batal / No-Show</span>
+            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-slate-300 text-slate-700 shadow-2xs">
+              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'CANCELLED').length}
+            </span>
+          </button>
         </div>
 
         {/* Marking Otomatis Jadwal Kedatangan Hari Ini */}
