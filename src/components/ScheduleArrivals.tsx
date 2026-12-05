@@ -2371,6 +2371,15 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setStatusFilter('SCHEDULED')}
+              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
+                statusFilter === 'SCHEDULED' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Wait Progress ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length})
+            </button>
+            <button
+              type="button"
               onClick={() => setStatusFilter('IN_PROCESS')}
               className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
                 statusFilter === 'IN_PROCESS' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
@@ -2389,15 +2398,6 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
               }`}
             >
               Selesai ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'COMPLETED').length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('SCHEDULED')}
-              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${
-                statusFilter === 'SCHEDULED' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Wait Progress ({schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length})
             </button>
             <button
               type="button"
