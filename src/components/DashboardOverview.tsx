@@ -2433,9 +2433,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <thead className="font-bold uppercase text-[10.5px] tracking-wide">
                 <tr>
                   <th className="py-3 px-3.5 whitespace-nowrap">No. PO &amp; Supplier</th>
-                  <th className="py-3 px-3.5 text-center whitespace-nowrap">Ritase Aktual Selesai</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">QTY PO Keseluruhan</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Netto Timbang Aktual</th>
+                  <th className="py-3 px-3.5 text-center whitespace-nowrap">Ritase Aktual Selesai</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Sisa / Selisih PO</th>
                   <th className="py-3 px-3.5 text-right whitespace-nowrap">Realisasi &amp; Selisih (%)</th>
                   <th className="py-3 px-3.5 whitespace-nowrap">Status Toleransi (±5%)</th>
@@ -2562,7 +2562,63 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                             </div>
                           </td>
 
-                          {/* 2. RITASE AKTUAL SELESAI & KELUAR (PER NO. PO & SUPPLIER) */}
+                          {/* 2. QTY PO KESELURUHAN */}
+                          <td className="py-3.5 px-3.5 align-middle text-right font-mono-num whitespace-nowrap">
+                            <div className="inline-block text-right rounded-lg bg-gradient-to-br from-[#fffcf8] to-[#f2e2cf] border border-[#d6b696] px-3 py-2">
+                              <div className="text-[13.5px] font-black text-[#3b2110] leading-tight">
+                                {targetQtyKg.toLocaleString('id-ID')} Kg
+                              </div>
+                              <div className="text-[11px] font-bold text-slate-600 mt-0.5">
+                                {(targetQtyKg / 1000).toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                Ton
+                              </div>
+                              <div
+                                className="text-[9.5px] text-slate-500 mt-0.5"
+                                title={`Rentang toleransi ±${tolPct}%: ${Math.round(minAllowedKg).toLocaleString('id-ID')} Kg s/d ${Math.round(maxAllowedKg).toLocaleString('id-ID')} Kg`}
+                              >
+                                ±{tolPct}%: {(minAllowedKg / 1000).toFixed(1)}–{(maxAllowedKg / 1000).toFixed(1)} T
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* 3. NETTO TIMBANG AKTUAL + PROGRESS BAR */}
+                          <td className="py-3.5 px-3.5 align-middle text-right font-mono-num whitespace-nowrap min-w-[185px]">
+                            <div className="rounded-lg bg-gradient-to-br from-emerald-50/70 to-teal-50/45 border border-emerald-200/75 px-3 py-2">
+                              <div className="text-[13.5px] font-black text-emerald-800 leading-tight">
+                                {actualNettoKg.toLocaleString('id-ID')} Kg
+                              </div>
+                              <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                                {(actualNettoKg / 1000).toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                Ton
+                              </div>
+                              <div className="w-full h-2.5 bg-slate-200/90 rounded-full overflow-hidden mt-2 relative">
+                                <div
+                                  className={`h-full rounded-full transition-all bg-gradient-to-r ${
+                                    toleranceBand === 'OVER_5'
+                                      ? 'from-rose-500 to-rose-600'
+                                      : toleranceBand === 'WITHIN_5'
+                                        ? 'from-emerald-500 to-teal-500'
+                                        : 'from-amber-400 to-amber-500'
+                                  }`}
+                                  style={{ width: `${progressWidth}%` }}
+                                />
+                                {/* Penanda garis batas toleransi bawah 95% */}
+                                <div
+                                  className="absolute top-0 bottom-0 w-0.5 bg-slate-800/65"
+                                  style={{ left: `${Math.max(0, Math.min(100, 100 - tolPct))}%` }}
+                                  title={`Batas bawah toleransi -${tolPct}% (${100 - tolPct}%)`}
+                                />
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* 4. RITASE AKTUAL SELESAI & KELUAR (PER NO. PO & SUPPLIER) */}
                           <td className="py-3.5 px-3.5 align-middle text-center font-mono-num whitespace-nowrap">
                             {(() => {
                               const completedExitTons = completedExitNettoKg / 1000;
@@ -2620,62 +2676,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                 </div>
                               );
                             })()}
-                          </td>
-
-                          {/* 3. QTY PO KESELURUHAN */}
-                          <td className="py-3.5 px-3.5 align-middle text-right font-mono-num whitespace-nowrap">
-                            <div className="inline-block text-right rounded-lg bg-gradient-to-br from-[#fffcf8] to-[#f2e2cf] border border-[#d6b696] px-3 py-2">
-                              <div className="text-[13.5px] font-black text-[#3b2110] leading-tight">
-                                {targetQtyKg.toLocaleString('id-ID')} Kg
-                              </div>
-                              <div className="text-[11px] font-bold text-slate-600 mt-0.5">
-                                {(targetQtyKg / 1000).toLocaleString('id-ID', {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })}{' '}
-                                Ton
-                              </div>
-                              <div
-                                className="text-[9.5px] text-slate-500 mt-0.5"
-                                title={`Rentang toleransi ±${tolPct}%: ${Math.round(minAllowedKg).toLocaleString('id-ID')} Kg s/d ${Math.round(maxAllowedKg).toLocaleString('id-ID')} Kg`}
-                              >
-                                ±{tolPct}%: {(minAllowedKg / 1000).toFixed(1)}–{(maxAllowedKg / 1000).toFixed(1)} T
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* 3. NETTO TIMBANG AKTUAL + PROGRESS BAR */}
-                          <td className="py-3.5 px-3.5 align-middle text-right font-mono-num whitespace-nowrap min-w-[185px]">
-                            <div className="rounded-lg bg-gradient-to-br from-emerald-50/70 to-teal-50/45 border border-emerald-200/75 px-3 py-2">
-                              <div className="text-[13.5px] font-black text-emerald-800 leading-tight">
-                                {actualNettoKg.toLocaleString('id-ID')} Kg
-                              </div>
-                              <div className="text-[11px] font-bold text-emerald-700 mt-0.5">
-                                {(actualNettoKg / 1000).toLocaleString('id-ID', {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })}{' '}
-                                Ton
-                              </div>
-                              <div className="w-full h-2.5 bg-slate-200/90 rounded-full overflow-hidden mt-2 relative">
-                                <div
-                                  className={`h-full rounded-full transition-all bg-gradient-to-r ${
-                                    toleranceBand === 'OVER_5'
-                                      ? 'from-rose-500 to-rose-600'
-                                      : toleranceBand === 'WITHIN_5'
-                                        ? 'from-emerald-500 to-teal-500'
-                                        : 'from-amber-400 to-amber-500'
-                                  }`}
-                                  style={{ width: `${progressWidth}%` }}
-                                />
-                                {/* Penanda garis batas toleransi bawah 95% */}
-                                <div
-                                  className="absolute top-0 bottom-0 w-0.5 bg-slate-800/65"
-                                  style={{ left: `${Math.max(0, Math.min(100, 100 - tolPct))}%` }}
-                                  title={`Batas bawah toleransi -${tolPct}% (${100 - tolPct}%)`}
-                                />
-                              </div>
-                            </div>
                           </td>
 
                           {/* 4. SISA / SELISIH PO */}
