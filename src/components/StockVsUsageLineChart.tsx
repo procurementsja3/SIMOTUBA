@@ -107,7 +107,6 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
 
   const {
     points,
-    windowFallbackUsed,
     totalUsageInSeriesTons,
     totalIncomingInSeriesTons,
     availableYears,
@@ -211,17 +210,6 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
   const safetyBadgeText = `Min ${safetyStockTons.toLocaleString('id-ID')} T`;
   const safetyBadgeWidth = Math.max(78, Math.round(safetyBadgeText.length * 6.8 + 16));
 
-  const windowSubBadgeText =
-    periodMode === 'ALL' && usageWindow !== 'ALL'
-      ? usageWindow === '7D'
-        ? windowFallbackUsed
-          ? '7 Hari Terakhir Data'
-          : '7 Hari Terakhir'
-        : windowFallbackUsed
-          ? '30 Hari Terakhir Data'
-          : '30 Hari Terakhir'
-      : null;
-
   const isMonthlyDaily1M = periodMode === 'MONTHLY' && monthlyRange === '1M';
   const isYearlySingleYear = periodMode === 'YEARLY' && yearlySelection !== 'ALL_YEARS' && resolvedYear !== null;
 
@@ -299,7 +287,6 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
               onChange={(e) => onChangePeriodMode(e.target.value as StockChartPeriodMode)}
               className="appearance-none text-[11px] font-semibold pl-2.5 pr-7 py-1 rounded-md bg-slate-100 hover:bg-slate-200/80 text-slate-800 border border-slate-300 focus:outline-none focus:ring-1 focus:ring-lime-600 focus:border-lime-600 transition-colors cursor-pointer"
             >
-              <option value="ALL">Seluruh Periode</option>
               <option value="DAILY">Harian</option>
               <option value="WEEKLY">Mingguan</option>
               <option value="MONTHLY">Bulanan</option>
@@ -400,11 +387,6 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                 </span>
               </button>
             </div>
-          )}
-          {windowSubBadgeText && (
-            <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-              {windowSubBadgeText}
-            </span>
           )}
         </div>
 

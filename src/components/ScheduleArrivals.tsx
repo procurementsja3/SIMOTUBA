@@ -35,6 +35,7 @@ import {
   SchedulePdfItem,
 } from '../utils/scheduleArrivalsPdfUtils';
 import { extractRitNumberFromText } from '../utils/ritUtils';
+import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
 
 export const MAX_SCHEDULES_PER_PO = 100;
 
@@ -264,6 +265,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [colSearchId, setColSearchId] = useState('');
   const [colSearchPo, setColSearchPo] = useState('');
   const [colSearchEta, setColSearchEta] = useState('');
+  const [colSearchWeek, setColSearchWeek] = useState('');
   const [colSearchTonnage, setColSearchTonnage] = useState('');
   const [colSearchTruck, setColSearchTruck] = useState('');
   const [colSearchSupplier, setColSearchSupplier] = useState('');
@@ -275,6 +277,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     colSearchId ||
     colSearchPo ||
     colSearchEta ||
+    colSearchWeek ||
     colSearchTonnage ||
     colSearchTruck ||
     colSearchSupplier ||
@@ -286,6 +289,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     colSearchId,
     colSearchPo,
     colSearchEta,
+    colSearchWeek,
     colSearchTonnage,
     colSearchTruck,
     colSearchSupplier,
@@ -297,6 +301,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     setColSearchId('');
     setColSearchPo('');
     setColSearchEta('');
+    setColSearchWeek('');
     setColSearchTonnage('');
     setColSearchTruck('');
     setColSearchSupplier('');
@@ -768,6 +773,26 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     return Number.isNaN(parsed) ? 0 : parsed;
   };
 
+  const getScheduleWeekMeta = (etaDateTime?: string) => {
+    if (!etaDateTime) return null;
+    const datePart = etaDateTime.slice(0, 10);
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(datePart);
+    const parsed = match
+      ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0)
+      : new Date(etaDateTime);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return getISOWeekInfo(parsed);
+  };
+
+  const matchesWeekSearchFilter = (sch: ArrivalSchedule, query: string): boolean => {
+    const q = query.toLowerCase().trim();
+    if (!q) return true;
+    const wkInfo = getScheduleWeekMeta(sch.etaDateTime);
+    if (!wkInfo) return false;
+    const searchable = `w-${wkInfo.weekNumber} w${wkInfo.weekNumber} week ${wkInfo.weekNumber} minggu ${wkInfo.weekNumber} ${wkInfo.shortLabel} ${wkInfo.rangeShort}`.toLowerCase();
+    return searchable.includes(q);
+  };
+
   // Urutan kronologis konsisten (Tgl ETA naik → nomor RIT naik → createdAt naik → ID naik)
   const compareSchedulesChronologically = (a: ArrivalSchedule, b: ArrivalSchedule): number => {
     const etaA = parseEtaSortValue(a.etaDateTime);
@@ -841,6 +866,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       const rawEta = sch.etaDateTime || '';
       const formattedEta = formatDateOnly(rawEta).toLowerCase();
       if (!rawEta.toLowerCase().includes(q) && !formattedEta.includes(q)) return false;
+    }
+
+    // 5b. Col Search: Week berdasarkan Tgl ETA
+    if (colSearchWeek && !matchesWeekSearchFilter(sch, colSearchWeek)) {
+      return false;
     }
 
     // 6. Col Search: Estimasi Berat Muatan (Kg)
@@ -987,6 +1017,9 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       const formattedEta = formatDateOnly(rawEta).toLowerCase();
       if (!rawEta.toLowerCase().includes(q) && !formattedEta.includes(q)) return false;
     }
+    if (colSearchWeek && !matchesWeekSearchFilter(sch, colSearchWeek)) {
+      return false;
+    }
     if (colSearchTonnage) {
       const q = colSearchTonnage.toLowerCase().trim().replace(/[,.]/g, '');
       const rawTon = String(sch.estimatedTonnage);
@@ -1017,21 +1050,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       if (eff !== 'ON_WAY' && eff !== 'COMPLETED') return false;
       return matchesNonStatusColumnFilters(sch);
     })
-    .sort((a, b) => {
-      const etaA = parseEtaSortValue(a.etaDateTime);
-      const etaB = parseEtaSortValue(b.etaDateTime);
-      if (etaA !== etaB) {
-        return etaSortDir === 'desc' ? etaB - etaA : etaA - etaB;
-      }
-      const createdA = new Date(a.createdAt || 0).getTime() || 0;
-      const createdB = new Date(b.createdAt || 0).getTime() || 0;
-      if (createdA !== createdB) {
-        return etaSortDir === 'desc' ? createdB - createdA : createdA - createdB;
-      }
-      return etaSortDir === 'desc'
-        ? b.id.localeCompare(a.id)
-        : a.id.localeCompare(b.id);
-    });
+    .sort(compareSchedulesChronologically);
 
   const pdfOnProgressSchedules = pdfExportBaseSchedules.filter(
     (s) => getEffectiveScheduleStatus(s) === 'ON_WAY'
@@ -1053,7 +1072,56 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       .sort((a, b) => a.supplierName.localeCompare(b.supplierName, 'id-ID'));
   })();
 
-  const handleDownloadSchedulePdf = (scope: SchedulePdfExportScope, vendorName?: string) => {
+  const pdfSchedulesByWeek = (() => {
+    const map = new Map<
+      string,
+      {
+        weekKey: string;
+        weekNumber: number;
+        shortLabel: string;
+        rangeShort: string;
+        fullLabel: string;
+        count: number;
+        onProgressCount: number;
+        completedCount: number;
+      }
+    >();
+
+    pdfExportBaseSchedules.forEach((sch) => {
+      const info = getScheduleWeekMeta(sch.etaDateTime);
+      if (!info) return;
+      const eff = getEffectiveScheduleStatus(sch);
+      const existing = map.get(info.weekKey) || {
+        weekKey: info.weekKey,
+        weekNumber: info.weekNumber,
+        shortLabel: info.shortLabel,
+        rangeShort: info.rangeShort,
+        fullLabel: info.fullLabel,
+        count: 0,
+        onProgressCount: 0,
+        completedCount: 0,
+      };
+      existing.count += 1;
+      if (eff === 'COMPLETED') {
+        existing.completedCount += 1;
+      } else {
+        existing.onProgressCount += 1;
+      }
+      map.set(info.weekKey, existing);
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.weekKey.localeCompare(a.weekKey));
+  })();
+
+  const handleDownloadSchedulePdf = (
+    scope: SchedulePdfExportScope,
+    vendorName?: string,
+    weeklyOptions?: {
+      weekKey?: string;
+      weekLabel?: string;
+      groupByWeek?: boolean;
+    }
+  ) => {
     const targetList = pdfExportBaseSchedules.filter((sch) => {
       const eff = getEffectiveScheduleStatus(sch);
       const matchesScope =
@@ -1065,7 +1133,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       if (!matchesScope) return false;
       if (vendorName) {
         const sup = (sch.supplierName || 'Vendor Tidak Diketahui').trim();
-        return sup.toLowerCase() === vendorName.trim().toLowerCase();
+        if (sup.toLowerCase() !== vendorName.trim().toLowerCase()) return false;
+      }
+      if (weeklyOptions?.weekKey) {
+        const info = getScheduleWeekMeta(sch.etaDateTime);
+        if (!info || info.weekKey !== weeklyOptions.weekKey) return false;
       }
       return true;
     });
@@ -1081,15 +1153,21 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
     const items: SchedulePdfItem[] = targetList.map((sch) => {
       const eff = getEffectiveScheduleStatus(sch) === 'COMPLETED' ? 'COMPLETED' : 'ON_WAY';
+      const seqInfo = poSequenceMap.get(sch.id);
       const poAll = poGroups.get(sch.poId) || [sch];
       const poIdx = poAll.findIndex((s) => s.id === sch.id);
       const badge = getScheduleStatusBadge(sch);
+      const weekInfo = getScheduleWeekMeta(sch.etaDateTime);
       return {
         schedule: sch,
         effectiveStatus: eff,
         statusLabel: badge.label,
-        poQuotaLabel: `#${poIdx >= 0 ? poIdx + 1 : 1}/${poAll.length}`,
+        poQuotaLabel: seqInfo
+          ? `#${seqInfo.index + 1}/${seqInfo.total}`
+          : `#${poIdx >= 0 ? poIdx + 1 : 1}/${poAll.length}`,
         etaLabel: formatDateOnly(sch.etaDateTime),
+        weekKey: weekInfo?.weekKey,
+        weekLabel: weekInfo?.fullLabel,
         linkedTransaction: getLinkedTransaction(sch),
       };
     });
@@ -1098,6 +1176,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     if (colSearchSupplier && !vendorName) filterParts.push(`Supplier: ${colSearchSupplier}`);
     if (colSearchPo) filterParts.push(`PO: ${colSearchPo}`);
     if (colSearchEta) filterParts.push(`ETA: ${colSearchEta}`);
+    if (colSearchWeek) filterParts.push(`Week: ${colSearchWeek}`);
     if (colSearchId) filterParts.push(`ID: ${colSearchId}`);
     if (colSearchRemarks) filterParts.push(`Ket: ${colSearchRemarks}`);
 
@@ -1105,6 +1184,9 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       scope,
       items,
       vendorName,
+      weekKey: weeklyOptions?.weekKey,
+      weekLabel: weeklyOptions?.weekLabel,
+      groupByWeek: weeklyOptions?.groupByWeek,
       activeFilterNote: filterParts.length > 0 ? filterParts.join(' · ') : undefined,
     });
   };
@@ -1120,6 +1202,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     colSearchId,
     colSearchPo,
     colSearchEta,
+    colSearchWeek,
     colSearchTonnage,
     colSearchTruck,
     colSearchSupplier,
@@ -1962,7 +2045,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             {isPdfDropdownOpen && pdfCombinedCount > 0 && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-72 rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-1.5 z-40 space-y-1"
+                className="absolute right-0 mt-1.5 w-80 rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-1.5 z-40 space-y-1"
               >
                 <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 mb-1">
                   Pilih Data Rekap PDF
@@ -2066,6 +2149,78 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     {pdfCombinedCount}
                   </span>
                 </button>
+
+                {pdfSchedulesByWeek.length > 0 && (
+                  <div className="pt-1.5 mt-1 border-t border-slate-200 space-y-1.5">
+                    <div className="px-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Calendar className="w-3 h-3 text-amber-600" />
+                        <span>Download Jadwal Per Week</span>
+                      </span>
+                      <span className="font-mono-num text-[10px] text-slate-500">
+                        {pdfSchedulesByWeek.length} Week
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        handleDownloadSchedulePdf('ON_WAY_AND_COMPLETED', undefined, {
+                          groupByWeek: true,
+                        });
+                        setIsPdfDropdownOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-50 hover:bg-amber-50 text-slate-800 hover:text-amber-950 border border-slate-200 hover:border-amber-300 transition-colors cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileDown className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                        <span>PDF Rekap Semua Per Week</span>
+                      </span>
+                      <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                        {pdfCombinedCount}
+                      </span>
+                    </button>
+
+                    <div className="pl-2 pr-0.5 py-0.5 space-y-1 border-l-2 border-amber-200 ml-2 max-h-44 overflow-y-auto">
+                      {pdfSchedulesByWeek.map((wk) => (
+                        <button
+                          key={wk.weekKey}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            handleDownloadSchedulePdf('ON_WAY_AND_COMPLETED', undefined, {
+                              weekKey: wk.weekKey,
+                              weekLabel: wk.fullLabel,
+                            });
+                            setIsPdfDropdownOpen(false);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[11px] font-semibold bg-white hover:bg-amber-50 text-slate-800 hover:text-amber-950 border border-slate-200 hover:border-amber-300 transition-colors cursor-pointer text-left"
+                          title={`Download PDF jadwal khusus ${wk.fullLabel}`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono-num font-bold text-amber-800">
+                                W-{wk.weekNumber}
+                              </span>
+                              <span className="text-[10.5px] text-slate-600 font-mono-num truncate">
+                                ({wk.rangeShort})
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 font-normal">
+                              {wk.onProgressCount > 0 && `${wk.onProgressCount} On Progress`}
+                              {wk.onProgressCount > 0 && wk.completedCount > 0 && ' · '}
+                              {wk.completedCount > 0 && `${wk.completedCount} Selesai`}
+                            </div>
+                          </div>
+                          <span className="font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 shrink-0">
+                            {wk.count}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2395,12 +2550,20 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     <span className="text-[10px] text-slate-500 block">Ritase / Armada</span>
                     <span className="font-bold text-slate-200">{sch.estimatedTruckCount || 1} Armada</span>
                   </div>
-                  <div className="col-span-2 pt-1 border-t border-slate-900 flex items-center justify-between text-[11px]">
+                  <div className="col-span-2 pt-1 border-t border-slate-900 flex items-center justify-between gap-2 text-[11px]">
                     <span className={`flex items-center gap-1 font-sans ${isTodayEta ? 'text-amber-950 font-black' : 'text-slate-400'}`}>
                       <Calendar className="w-3.5 h-3.5 text-amber-600" />
                       ETA: {formatDateOnly(sch.etaDateTime)}
                       {isTodayEta ? ' (Hari Ini)' : ''}
                     </span>
+                    {(() => {
+                      const wkInfo = getScheduleWeekMeta(sch.etaDateTime);
+                      return wkInfo ? (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                          Week {wkInfo.weekNumber}
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
 
@@ -2456,6 +2619,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     )}
                   </button>
                 </th>
+                <th className="py-2.5 px-2 whitespace-nowrap text-center w-[98px]">Week</th>
                 <th className="py-2.5 px-2 whitespace-nowrap text-right w-[96px]">Est. Berat</th>
                 <th className="py-2.5 px-2 whitespace-nowrap text-center w-[72px]">Ritase</th>
                 <th className="py-2.5 px-2 whitespace-nowrap w-[155px]">Nama Supplier</th>
@@ -2529,6 +2693,29 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         onClick={() => setColSearchEta('')}
                         className="absolute right-1 text-slate-400 hover:text-slate-600 text-xs px-0.5 cursor-pointer"
                         title="Hapus filter ETA"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </th>
+
+                {/* 3b. Week berdasarkan Tgl ETA */}
+                <th className="px-1.5 py-2">
+                  <div className="relative flex items-center">
+                    <input
+                      type="text"
+                      value={colSearchWeek}
+                      onChange={(e) => setColSearchWeek(e.target.value)}
+                      placeholder="Week..."
+                      className="w-full px-1.5 pr-4 py-1 text-[11px] text-center font-normal normal-case rounded border border-slate-300 bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs"
+                    />
+                    {colSearchWeek && (
+                      <button
+                        type="button"
+                        onClick={() => setColSearchWeek('')}
+                        className="absolute right-0.5 text-slate-400 hover:text-slate-600 text-xs px-0.5 cursor-pointer"
+                        title="Hapus filter Week"
                       >
                         ×
                       </button>
@@ -2671,7 +2858,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             <tbody className="divide-y divide-slate-200 text-slate-700 font-mono-num">
               {filteredSchedules.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center bg-slate-50/50">
+                  <td colSpan={10} className="py-12 text-center bg-slate-50/50">
                     <div className="flex flex-col items-center justify-center gap-2 max-w-md mx-auto">
                       <Search className="w-8 h-8 text-slate-400" />
                       <p className="text-sm font-bold text-slate-800 font-sans">Tidak Ada Jadwal Kedatangan Yang Cocok</p>
@@ -2758,6 +2945,27 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                             <span>{formatDateOnly(sch.etaDateTime)}</span>
                           </div>
                         )}
+                      </td>
+
+                      <td className="py-2.5 px-2 font-mono-num text-center whitespace-nowrap">
+                        {(() => {
+                          const wkInfo = getScheduleWeekMeta(sch.etaDateTime);
+                          return wkInfo ? (
+                            <div
+                              className="inline-flex flex-col items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300/80 text-amber-950"
+                              title={wkInfo.fullLabel}
+                            >
+                              <span className="font-bold text-[11px] leading-tight">
+                                Week {wkInfo.weekNumber}
+                              </span>
+                              <span className="text-[9.5px] font-sans text-slate-600 leading-tight">
+                                {wkInfo.rangeShort.slice(0, 13)}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-2.5 px-2 font-mono-num text-right whitespace-nowrap">

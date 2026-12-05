@@ -115,7 +115,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [stockSafetyConfig, setStockSafetyConfig] = useState<StockSafetyConfig>(() =>
     loadStockSafetyConfig()
   );
-  const [stockChartPeriod, setStockChartPeriod] = useState<StockChartPeriodMode>('ALL');
+  const [stockChartPeriod, setStockChartPeriod] = useState<StockChartPeriodMode>('DAILY');
   const [stockChartDailyRange, setStockChartDailyRange] = useState<DailyBreakdownRange>('14D');
   const [stockChartMonthlyRange, setStockChartMonthlyRange] = useState<MonthlyBreakdownRange>('3M');
   const [stockChartYearlySelection, setStockChartYearlySelection] =

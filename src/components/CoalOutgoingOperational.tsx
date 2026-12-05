@@ -1088,16 +1088,6 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
 
           <button
             type="button"
-            onClick={() => openAddModal({ enableReconcile: true })}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-50 hover:bg-sky-100 text-sky-900 text-xs font-bold rounded-lg border border-sky-300 transition-colors shadow-xs cursor-pointer"
-            title="Hitung otomatis pengeluaran agar saldo akhir stok sistem sama dengan saldo aktual (default 40.214 Kg)"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-700" />
-            <span>Samakan Saldo Akhir (40.214 Kg)</span>
-          </button>
-
-          <button
-            type="button"
             onClick={handleExportCsv}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg border border-slate-300 transition-colors shadow-xs cursor-pointer"
           >

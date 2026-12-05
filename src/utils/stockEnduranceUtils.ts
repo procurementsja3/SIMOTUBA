@@ -1,7 +1,7 @@
 import { CoalOutgoingRecord } from '../types/coal';
 
 export type UsageWindowMode = 'ALL' | '7D' | '30D';
-export type StockChartPeriodMode = 'ALL' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+export type StockChartPeriodMode = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 export type DailyBreakdownRange = '7D' | '14D' | '30D';
 export type MonthlyBreakdownRange = 'ALL' | '1M' | '3M' | '6M';
 export type YearlyChartSelection = 'LATEST' | 'ALL_YEARS' | number;
@@ -397,7 +397,7 @@ export function buildStockVsUsageSeries(
   coalOutgoing: CoalOutgoingRecord[],
   windowMode: UsageWindowMode,
   safetyStockTons: number,
-  periodMode: StockChartPeriodMode = 'ALL',
+  periodMode: StockChartPeriodMode = 'DAILY',
   monthlyRange: MonthlyBreakdownRange = 'ALL',
   yearlySelection: YearlyChartSelection = 'LATEST',
   dailyRange: DailyBreakdownRange = '14D'
@@ -476,12 +476,7 @@ export function buildStockVsUsageSeries(
     }
   }
 
-  // Ensure at least 2 points for daily view so a line segment always renders cleanly
-  if (periodMode === 'ALL' && fullTimelineKeys.length === 1) {
-    const prevDate = new Date(firstDate);
-    prevDate.setDate(prevDate.getDate() - 1);
-    fullTimelineKeys.unshift(formatLocalYmd(prevDate));
-  }
+  // Build continuous daily timeline if span <= 62 days, otherwise use active event dates + latestKey
 
   // Compute exact cumulative stock balance across the full timeline
   let runningBalanceKg = 0;

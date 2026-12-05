@@ -100,6 +100,52 @@ aside button.group:not(.bg-amber-500):hover {
   color: #0f172a !important;
 }
 
+/* Sidebar Sub-Headers: Calm, Clearly Distinct Section Themes */
+.sidebar-subheader-overview {
+  background: linear-gradient(90deg, #fde68a 0%, #fef3c7 100%) !important;
+  border: 1.5px solid #f59e0b !important;
+  color: #78350f !important;
+}
+.sidebar-subheader-overview:hover {
+  background: linear-gradient(90deg, #fcd34d 0%, #fde68a 100%) !important;
+}
+
+.sidebar-subheader-operations {
+  background: linear-gradient(90deg, #bae6fd 0%, #e0f2fe 100%) !important;
+  border: 1.5px solid #0ea5e9 !important;
+  color: #0c4a6e !important;
+}
+.sidebar-subheader-operations:hover {
+  background: linear-gradient(90deg, #7dd3fc 0%, #bae6fd 100%) !important;
+}
+
+.sidebar-subheader-qc {
+  background: linear-gradient(90deg, #c7d2fe 0%, #e0e7ff 100%) !important;
+  border: 1.5px solid #6366f1 !important;
+  color: #312e81 !important;
+}
+.sidebar-subheader-qc:hover {
+  background: linear-gradient(90deg, #a5b4fc 0%, #c7d2fe 100%) !important;
+}
+
+.sidebar-subheader-reports {
+  background: linear-gradient(90deg, #a7f3d0 0%, #d1fae5 100%) !important;
+  border: 1.5px solid #10b981 !important;
+  color: #064e3b !important;
+}
+.sidebar-subheader-reports:hover {
+  background: linear-gradient(90deg, #6ee7b7 0%, #a7f3d0 100%) !important;
+}
+
+.sidebar-subheader-outgoing {
+  background: linear-gradient(90deg, #e7cbb0 0%, #f5e6d6 100%) !important;
+  border: 1.5px solid #b8875b !important;
+  color: #4a2b16 !important;
+}
+.sidebar-subheader-outgoing:hover {
+  background: linear-gradient(90deg, #dbb590 0%, #ebd7c2 100%) !important;
+}
+
 /* Structural Cards, Panels & Metric Blocks */
 [class*="bg-slate-900"]:not(button):not(.btn):not([class*="bg-amber"]):not([class*="bg-emerald"]):not([class*="bg-blue"]):not([class*="bg-rose"]) {
   background-color: #ffffff !important;

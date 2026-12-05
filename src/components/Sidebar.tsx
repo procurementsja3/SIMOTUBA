@@ -38,6 +38,13 @@ interface NavSection {
   id: string;
   title: string;
   badgeTotal?: number;
+  headerStyle: {
+    container: string;
+    accentBar: string;
+    titleText: string;
+    badge: string;
+    chevron: string;
+  };
   items: {
     id: ActiveTab;
     label: string;
@@ -76,6 +83,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'overview',
       title: 'Dashboard & Perencanaan',
+      headerStyle: {
+        container: 'sidebar-subheader-overview shadow-xs',
+        accentBar: 'bg-amber-600',
+        titleText: 'text-amber-950',
+        badge: 'bg-white/90 text-amber-950 border-amber-500',
+        chevron: 'text-amber-800',
+      },
       items: [
         {
           id: 'dashboard',
@@ -102,6 +116,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'operations',
       title: 'Alur Operasional Penerimaan',
       badgeTotal: queueCounts.security + queueCounts.weighIn + queueCounts.unloading + queueCounts.weighOut,
+      headerStyle: {
+        container: 'sidebar-subheader-operations shadow-xs',
+        accentBar: 'bg-sky-600',
+        titleText: 'text-sky-950',
+        badge: 'bg-white/90 text-sky-900 border-sky-400',
+        chevron: 'text-sky-800',
+      },
       items: [
         {
           id: 'security',
@@ -141,6 +162,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'qc_independent',
       title: 'Uji Lab Internal (QC-PA)',
       badgeTotal: queueCounts.qc,
+      headerStyle: {
+        container: 'sidebar-subheader-qc shadow-xs',
+        accentBar: 'bg-indigo-600',
+        titleText: 'text-indigo-950',
+        badge: 'bg-white/90 text-indigo-900 border-indigo-400',
+        chevron: 'text-indigo-800',
+      },
       items: [
         {
           id: 'qc',
@@ -155,6 +183,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'reports',
       title: 'Laporan & Integrasi Data',
+      headerStyle: {
+        container: 'sidebar-subheader-reports shadow-xs',
+        accentBar: 'bg-emerald-600',
+        titleText: 'text-emerald-950',
+        badge: 'bg-white/90 text-emerald-900 border-emerald-400',
+        chevron: 'text-emerald-800',
+      },
       items: [
         {
           id: 'transactions',
@@ -173,6 +208,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {
       id: 'daily_outgoing',
       title: 'Daily Pengeluaran Operational Batubara',
+      headerStyle: {
+        container: 'sidebar-subheader-outgoing shadow-xs',
+        accentBar: 'bg-amber-800',
+        titleText: 'text-amber-950',
+        badge: 'bg-white/90 text-amber-950 border-amber-700/40',
+        chevron: 'text-amber-900',
+      },
       items: [
         {
           id: 'coal-outgoing',
@@ -255,18 +297,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     type="button"
                     onClick={() => toggleSection(section.id)}
-                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-200 transition-colors rounded hover:bg-slate-900/60 group cursor-pointer"
+                    className={`relative overflow-hidden w-full flex items-center justify-between gap-2 pl-3.5 pr-2.5 py-2 text-left text-[11px] font-extrabold uppercase tracking-wider rounded-lg transition-colors cursor-pointer ${section.headerStyle.container}`}
                   >
-                    <span className="flex items-center gap-1.5 leading-snug">
+                    <span
+                      className={`absolute left-0 top-1 bottom-1 w-1.5 rounded-r-full ${section.headerStyle.accentBar}`}
+                    />
+                    <span className={`flex items-center gap-1.5 leading-snug ${section.headerStyle.titleText}`}>
                       <span>{section.title}</span>
                       {section.badgeTotal && section.badgeTotal > 0 ? (
-                        <span className="px-1.5 py-0.2 text-[10px] bg-amber-500/20 text-amber-300 rounded-full font-bold border border-amber-500/30 shrink-0">
+                        <span
+                          className={`px-1.5 py-0.2 text-[10px] rounded-full font-bold font-mono-num border shrink-0 ${section.headerStyle.badge}`}
+                        >
                           {section.badgeTotal}
                         </span>
                       ) : null}
                     </span>
 
-                    <span className="text-slate-500 group-hover:text-slate-300 shrink-0">
+                    <span className={`shrink-0 ${section.headerStyle.chevron}`}>
                       {isOpen ? (
                         <ChevronDown className="w-3.5 h-3.5" />
                       ) : (

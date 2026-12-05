@@ -10,6 +10,8 @@ export interface SchedulePdfItem {
   statusLabel: string;
   poQuotaLabel: string;
   etaLabel: string;
+  weekKey?: string;
+  weekLabel?: string;
   linkedTransaction?: CoalTransaction;
 }
 
@@ -18,6 +20,9 @@ export interface ExportSchedulePdfOptions {
   items: SchedulePdfItem[];
   activeFilterNote?: string;
   vendorName?: string;
+  weekKey?: string;
+  weekLabel?: string;
+  groupByWeek?: boolean;
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -79,6 +84,9 @@ export function exportScheduleArrivalsPdf({
   items,
   activeFilterNote,
   vendorName,
+  weekKey,
+  weekLabel,
+  groupByWeek,
 }: ExportSchedulePdfOptions): void {
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -128,20 +136,30 @@ export function exportScheduleArrivalsPdf({
 
   doc.setFontSize(13);
   doc.setTextColor(255, 255, 255);
-  doc.text(meta.title, marginX, 15.8);
+  const headerTitle = groupByWeek
+    ? 'LAPORAN JADWAL PENGIRIMAN — REKAP PER WEEK'
+    : weekLabel
+      ? `LAPORAN JADWAL PENGIRIMAN — ${weekLabel.toUpperCase()}`
+      : meta.title;
+  doc.text(headerTitle, marginX, 15.8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(203, 213, 225);
-  const scopeContextLabel = vendorName
-    ? `Vendor: ${vendorName}`
-    : activeFilterNote
-      ? `Filter Aktif: ${activeFilterNote}`
-      : 'Cakupan: Seluruh Supplier & PO';
-  const filterSubtitle =
-    vendorName && activeFilterNote
-      ? `Status: ${meta.badgeLabel}  |  Vendor: ${vendorName}  |  ${activeFilterNote}`
-      : `Status: ${meta.badgeLabel}  |  ${scopeContextLabel}`;
+  const scopeContextParts: string[] = [];
+  if (weekLabel) {
+    scopeContextParts.push(`Periode: ${weekLabel}`);
+  }
+  if (vendorName) {
+    scopeContextParts.push(`Vendor: ${vendorName}`);
+  }
+  if (activeFilterNote) {
+    scopeContextParts.push(`Filter Aktif: ${activeFilterNote}`);
+  }
+  if (scopeContextParts.length === 0) {
+    scopeContextParts.push('Cakupan: Seluruh Supplier & PO');
+  }
+  const filterSubtitle = `Status: ${meta.badgeLabel}  |  ${scopeContextParts.join('  |  ')}`;
   doc.text(filterSubtitle, marginX, 22);
 
   doc.setFontSize(7.5);
@@ -400,7 +418,35 @@ export function exportScheduleArrivalsPdf({
         cursorY) + 7;
   };
 
-  if (scope === 'ON_WAY') {
+  if (groupByWeek) {
+    const weekGroupMap = new Map<string, { weekKey: string; weekLabel: string; items: SchedulePdfItem[] }>();
+    items.forEach((it) => {
+      const wkKey = it.weekKey || '0000-W00';
+      const wkLabel = it.weekLabel || 'Periode Lainnya';
+      const existing = weekGroupMap.get(wkKey) || {
+        weekKey: wkKey,
+        weekLabel: wkLabel,
+        items: [],
+      };
+      existing.items.push(it);
+      weekGroupMap.set(wkKey, existing);
+    });
+    const sortedWeekGroups = Array.from(weekGroupMap.values()).sort((a, b) =>
+      b.weekKey.localeCompare(a.weekKey)
+    );
+    sortedWeekGroups.forEach((wg, wIdx) => {
+      const wgOnProgress = wg.items.filter((i) => i.effectiveStatus === 'ON_WAY').length;
+      const wgCompleted = wg.items.filter((i) => i.effectiveStatus === 'COMPLETED').length;
+      const subLabel = `${wgOnProgress} On Progress · ${wgCompleted} Selesai`;
+      renderSectionTable(
+        `${wIdx + 1}. ${wg.weekLabel} (${subLabel})`,
+        wg.items,
+        [217, 119, 6],
+        [254, 243, 199],
+        [146, 64, 14]
+      );
+    });
+  } else if (scope === 'ON_WAY') {
     if (vendorName) {
       renderSectionTable(
         `Daftar Jadwal On Progress — ${vendorName}`,
@@ -453,6 +499,39 @@ export function exportScheduleArrivalsPdf({
       [209, 250, 229],
       [6, 95, 70]
     );
+  } else if (weekLabel) {
+    if (onProgressItems.length > 0 && completedItems.length > 0) {
+      renderSectionTable(
+        '1. Daftar Jadwal Pengiriman — Status On Progress',
+        onProgressItems,
+        [14, 165, 233],
+        [224, 242, 254],
+        [7, 89, 133]
+      );
+      renderSectionTable(
+        '2. Daftar Jadwal Pengiriman — Status Selesai (Sudah Keluar)',
+        completedItems,
+        [16, 185, 129],
+        [209, 250, 229],
+        [6, 95, 70]
+      );
+    } else if (onProgressItems.length > 0) {
+      renderSectionTable(
+        `Daftar Jadwal Pengiriman — Status On Progress (${weekLabel})`,
+        onProgressItems,
+        [14, 165, 233],
+        [224, 242, 254],
+        [7, 89, 133]
+      );
+    } else {
+      renderSectionTable(
+        `Daftar Jadwal Pengiriman — Status Selesai (${weekLabel})`,
+        completedItems,
+        [16, 185, 129],
+        [209, 250, 229],
+        [6, 95, 70]
+      );
+    }
   } else {
     renderSectionTable(
       '1. Daftar Jadwal Pengiriman — Status On Progress',
@@ -499,6 +578,11 @@ export function exportScheduleArrivalsPdf({
 
   const dateStamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
   const vendorPart = vendorName ? `_${safeSlug(vendorName)}` : '';
-  const fileName = `SIMOTUBA_Jadwal_Pengiriman_${meta.slug}${vendorPart}_${dateStamp}.pdf`;
+  const weekPart = groupByWeek
+    ? '_Per_Week'
+    : weekKey || weekLabel
+      ? `_${safeSlug(weekKey || weekLabel || '')}`
+      : '';
+  const fileName = `SIMOTUBA_Jadwal_Pengiriman_${meta.slug}${weekPart}${vendorPart}_${dateStamp}.pdf`;
   doc.save(fileName);
 }
