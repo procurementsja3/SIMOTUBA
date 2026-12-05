@@ -255,8 +255,8 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const [colOperator, setColOperator] = useState('');
   const [colNotes, setColNotes] = useState('');
 
-  // Pagination (10 per page)
-  const PAGE_SIZE = 10;
+  // Pagination (5 per page)
+  const PAGE_SIZE = 5;
   const [currentPage, setCurrentPage] = useState<number>(1);
 
   const RECAP_PAGE_SIZE = 10;

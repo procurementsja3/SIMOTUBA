@@ -3,9 +3,6 @@ import {
   Menu,
   Clock,
   Calendar,
-  Download,
-  Upload,
-  RotateCcw,
   ChevronRight,
   Bell,
   AlertTriangle,
@@ -41,12 +38,8 @@ interface TopHeaderProps {
   sheetConfig?: GoogleSheetConfig;
   onTriggerSync?: () => void;
   isSyncing?: boolean;
-  onResetData: () => void;
-  onExportBackup: () => void;
-  onImportBackup: (json: string) => void;
   pendingSheetSync?: boolean;
   onOpenSheetsHub?: () => void;
-  isAdminUser?: boolean;
   purchaseOrders?: PurchaseOrder[];
   schedules?: ArrivalSchedule[];
   transactions?: CoalTransaction[];
@@ -99,11 +92,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onToggleSidebarMobile,
   onToggleSidebarCollapse,
   isSidebarCollapsed,
-  onResetData,
-  onExportBackup,
-  onImportBackup,
   pendingSheetSync = false,
-  isAdminUser = true,
   purchaseOrders = [],
   schedules = [],
   transactions = [],
@@ -117,7 +106,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   const [readIds, setReadIds] = useState<Set<string>>(() => loadReadNotificationIds());
   const [safetyConfigVersion, setSafetyConfigVersion] = useState(0);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const notifContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -282,20 +270,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       return <FileText className={`w-4 h-4 ${item.severity === 'CRITICAL' ? 'text-red-600' : 'text-amber-600'}`} />;
     }
     return <RefreshCw className="w-4 h-4 text-sky-600" />;
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (content) {
-        onImportBackup(content);
-      }
-    };
-    reader.readAsText(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const breadcrumb = TAB_TITLES[activeTab] || { section: 'Menu', title: activeTab };
@@ -538,44 +512,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           )}
         </div>
 
-        {/* Backup / Export / Reset Controls */}
-        <div className="flex items-center gap-1 border-l border-slate-800 pl-2">
-          <button
-            type="button"
-            onClick={onExportBackup}
-            title="Download Cadangan Data (JSON)"
-            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-          </button>
-          {isAdminUser && (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              title="Pulihkan Cadangan Data (JSON)"
-              className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded transition-colors cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-            </button>
-          )}
-          {isAdminUser && (
-            <button
-              type="button"
-              onClick={onResetData}
-              title="Reset & Kosongkan Semua Data (PO, Jadwal, Transaksi)"
-              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-          )}
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleFileChange}
-            accept=".json"
-            className="hidden"
-          />
-        </div>
       </div>
     </header>
   );
