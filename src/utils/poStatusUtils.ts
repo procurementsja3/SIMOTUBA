@@ -15,6 +15,7 @@ export interface PoOperationalSummary {
   progressPct: number;
   isActivePo: boolean;
   isClosedByQuota: boolean;
+  isOnProcessPo: boolean;
   displayStatus: string;
   hasOnProgressDelivery: boolean;
   isActiveOrOnProgress: boolean;
@@ -61,9 +62,12 @@ export function computePoOperationalSummary(
   });
 
   const completedScheduleIds = new Set<string>();
+  let onWayScheduleCount = 0;
   poSchedules.forEach((s) => {
     if (s.status === 'COMPLETED') {
       completedScheduleIds.add(s.id);
+    } else if (s.status === 'ON_WAY') {
+      onWayScheduleCount += 1;
     }
   });
 
@@ -105,8 +109,17 @@ export function computePoOperationalSummary(
   const isClosedByQuota =
     po.status === 'CLOSED' ||
     (po.status === 'ACTIVE' && targetQtyKg > 0 && rawRemainingKg < MIN_PO_OUTSTANDING_KG);
-  const displayStatus = isClosedByQuota ? 'Close PO' : po.status;
   const isActivePo = po.status === 'ACTIVE' && !isClosedByQuota;
+  const isScheduleRunning =
+    inProgressTxCount > 0 ||
+    onWayScheduleCount > 0 ||
+    (completedRits > 0 && remainingRits > 0);
+  const isOnProcessPo = isActivePo && isScheduleRunning;
+  const displayStatus = isClosedByQuota
+    ? 'Close PO'
+    : isOnProcessPo
+      ? 'On Proses'
+      : po.status;
   const hasOnProgressDelivery = inProgressTxCount > 0 || pendingScheduleCount > 0;
   const isActiveOrOnProgress = isActivePo || hasOnProgressDelivery;
 
@@ -122,6 +135,7 @@ export function computePoOperationalSummary(
     progressPct,
     isActivePo,
     isClosedByQuota,
+    isOnProcessPo,
     displayStatus,
     hasOnProgressDelivery,
     isActiveOrOnProgress,
