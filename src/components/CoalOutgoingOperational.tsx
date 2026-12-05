@@ -25,6 +25,10 @@ import {
   SlidersHorizontal,
   CheckCircle2,
   Layers,
+  ClipboardPaste,
+  FileSpreadsheet,
+  Copy,
+  Check,
 } from 'lucide-react';
 import {
   CoalOutgoingRecord,
@@ -32,6 +36,14 @@ import {
   PurchaseOrder,
 } from '../types/coal';
 import { downloadCsvFile } from '../utils/csvUtils';
+import {
+  OutgoingPasteFormatMode,
+  OutgoingPasteDefaults,
+  STANDARD_11_HEADERS,
+  COMPACT_8_HEADERS,
+  buildExcelSampleTsv,
+  parseOutgoingPasteText,
+} from '../utils/coalOutgoingPasteUtils';
 
 interface CoalOutgoingOperationalProps {
   records: CoalOutgoingRecord[];
@@ -196,7 +208,7 @@ const DEFAULT_EQUIPMENTS = [
 ];
 
 interface OutgoingFormState {
-  dateMode: 'DAILY' | 'PERIOD';
+  dateMode: 'DAILY' | 'PERIOD' | 'EXCEL_PASTE';
   periodSaveMode: 'SPLIT_DAILY' | 'SINGLE_SUMMARY';
   date: string;
   periodStartDate: string;
@@ -247,13 +259,33 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const PAGE_SIZE = 10;
   const [currentPage, setCurrentPage] = useState<number>(1);
 
+  const RECAP_PAGE_SIZE = 10;
+  const [recapCurrentPage, setRecapCurrentPage] = useState<number>(1);
+
   const [recapPeriod, setRecapPeriod] = useState<'MINGGUAN' | 'BULANAN' | 'TAHUNAN'>('MINGGUAN');
+
+  useEffect(() => {
+    setRecapCurrentPage(1);
+  }, [recapPeriod]);
 
   // Modal states
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<CoalOutgoingRecord | null>(null);
   const [deletingRecord, setDeletingRecord] = useState<CoalOutgoingRecord | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Excel Copy-Paste Batch states (sub-item inside Input Pengeluaran modal)
+  const [pasteFormatMode, setPasteFormatMode] = useState<OutgoingPasteFormatMode>('STANDARD_11');
+  const [pasteRawText, setPasteRawText] = useState('');
+  const [pasteDefaults, setPasteDefaults] = useState<OutgoingPasteDefaults>({
+    defaultTime: '08:00',
+    defaultShift: 'SHIFT 1',
+    defaultStockpile: 'Coal Storage',
+    defaultEquipment: 'Wheel Loader',
+    defaultOperator: '',
+  });
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  const [copiedPasteHeader, setCopiedPasteHeader] = useState(false);
   const [formState, setFormState] = useState<OutgoingFormState>({
     dateMode: 'DAILY',
     periodSaveMode: 'SPLIT_DAILY',
@@ -675,6 +707,12 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const endIndex = Math.min(startIndex + PAGE_SIZE, filteredRecords.length);
   const paginatedRecords = filteredRecords.slice(startIndex, endIndex);
 
+  const recapTotalPages = Math.max(1, Math.ceil(periodicBoilerRecap.rows.length / RECAP_PAGE_SIZE));
+  const safeRecapCurrentPage = Math.min(recapCurrentPage, recapTotalPages);
+  const recapStartIndex = (safeRecapCurrentPage - 1) * RECAP_PAGE_SIZE;
+  const recapEndIndex = Math.min(recapStartIndex + RECAP_PAGE_SIZE, periodicBoilerRecap.rows.length);
+  const paginatedRecapRows = periodicBoilerRecap.rows.slice(recapStartIndex, recapEndIndex);
+
   const defaultPeriodStartDate = useMemo(() => {
     if (earliestIncomingDateStr && earliestIncomingDateStr <= todayStr) {
       return earliestIncomingDateStr;
@@ -760,6 +798,12 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
 
     setEditingRecord(null);
     setFormError(null);
+    setPasteError(null);
+    setCopiedPasteHeader(false);
+    setPasteDefaults((prev) => ({
+      ...prev,
+      defaultTime: prev.defaultTime || getNowLocalTimeStr(),
+    }));
     setLastSingleShift('SHIFT 1');
     setFormState({
       dateMode: 'DAILY',
@@ -851,6 +895,11 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    if (formState.dateMode === 'EXCEL_PASTE') {
+      handleSubmitBulkPaste();
+      return;
+    }
 
     if (formState.dateMode === 'DAILY') {
       if (!formState.date) {
@@ -1062,6 +1111,147 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
         })
       : '0,00';
 
+  const parsedPasteResult = useMemo(
+    () => parseOutgoingPasteText(pasteRawText, pasteFormatMode, pasteDefaults),
+    [pasteRawText, pasteFormatMode, pasteDefaults]
+  );
+
+  const pasteProjectedBalanceKg = Math.round(
+    kpiStats.estimatedStockBalanceKg - parsedPasteResult.totalValidKg
+  );
+
+  const handleCopyPasteHeaderToClipboard = async () => {
+    const headers =
+      pasteFormatMode === 'COMPACT_8' ? COMPACT_8_HEADERS : STANDARD_11_HEADERS;
+    const tsvHeader = headers.join('\t');
+    try {
+      await navigator.clipboard.writeText(tsvHeader);
+      setCopiedPasteHeader(true);
+      setTimeout(() => setCopiedPasteHeader(false), 2000);
+    } catch {
+      setPasteError('Clipboard diblokir browser. Gunakan tombol "Unduh Template (.CSV)" sebagai gantinya.');
+    }
+  };
+
+  const handleDownloadPasteTemplateCsv = () => {
+    const headers =
+      pasteFormatMode === 'COMPACT_8' ? COMPACT_8_HEADERS : STANDARD_11_HEADERS;
+    const [y, m, d] = getTodayLocalDateStr().split('-');
+    const displayDate = y && m && d ? `${d}/${m}/${y}` : '04/12/2026';
+
+    const sampleRows =
+      pasteFormatMode === 'COMPACT_8'
+        ? [
+            [
+              displayDate,
+              'SHIFT 1',
+              'Boiler FBC 1',
+              'Coal Storage',
+              18500,
+              'Wheel Loader',
+              'Budi Santoso',
+              'Feeding boiler shift pagi',
+            ],
+            [
+              displayDate,
+              'SHIFT 2',
+              'Boiler FBC 2',
+              'Coal Storage',
+              16200,
+              'Belt Conveyor',
+              'Andi Wijaya',
+              'Feeding boiler shift siang',
+            ],
+          ]
+        : [
+            [
+              displayDate,
+              '08:00',
+              'SHIFT 1',
+              'Boiler FBC 1',
+              'Coal Storage',
+              18500,
+              '18.50',
+              'Wheel Loader',
+              'Budi Santoso',
+              'Hendra',
+              'Feeding boiler shift pagi',
+            ],
+            [
+              displayDate,
+              '16:00',
+              'SHIFT 2',
+              'Boiler FBC 2',
+              'Coal Storage',
+              16200,
+              '16.20',
+              'Belt Conveyor',
+              'Andi Wijaya',
+              'Hendra',
+              'Feeding boiler shift siang',
+            ],
+          ];
+
+    downloadCsvFile(
+      `template_input_pengeluaran_${pasteFormatMode.toLowerCase()}.csv`,
+      headers,
+      sampleRows
+    );
+  };
+
+  const handleInsertSamplePasteData = () => {
+    setPasteError(null);
+    setPasteRawText(buildExcelSampleTsv(pasteFormatMode, getTodayLocalDateStr()));
+  };
+
+  const handleRemovePasteRowByLineNo = (targetLineNo: number) => {
+    const lines = pasteRawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const filteredLines = lines.filter((_, idx) => idx + 1 !== targetLineNo);
+    setPasteRawText(filteredLines.join('\n'));
+    setPasteError(null);
+  };
+
+  const handleRemoveInvalidPasteRows = () => {
+    const invalidLineNos = new Set(
+      parsedPasteResult.rows.filter((r) => !r.isValid).map((r) => r.rowIndex)
+    );
+    if (invalidLineNos.size === 0) return;
+    const lines = pasteRawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    const filteredLines = lines.filter((_, idx) => !invalidLineNos.has(idx + 1));
+    setPasteRawText(filteredLines.join('\n'));
+    setPasteError(null);
+  };
+
+  const handleSubmitBulkPaste = () => {
+    setPasteError(null);
+    if (parsedPasteResult.rows.length === 0) {
+      setPasteError('Tempelkan minimal 1 baris data pengeluaran dari Excel terlebih dahulu.');
+      return;
+    }
+    if (parsedPasteResult.invalidCount > 0) {
+      setPasteError(
+        `Masih ada ${parsedPasteResult.invalidCount} baris yang belum valid. Perbaiki di kotak teks atau klik "Hapus Baris Bermasalah".`
+      );
+      return;
+    }
+    if (parsedPasteResult.validPayloads.length === 0) {
+      setPasteError('Tidak ada data valid yang siap disimpan.');
+      return;
+    }
+
+    if (onAddRecordsBatch) {
+      onAddRecordsBatch(parsedPasteResult.validPayloads);
+    } else {
+      parsedPasteResult.validPayloads.forEach((payload) => onAddRecord(payload));
+    }
+
+    setIsFormModalOpen(false);
+    setEditingRecord(null);
+    setFormError(null);
+    setPasteRawText('');
+    setPasteError(null);
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Banner */}
@@ -1080,7 +1270,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           <button
             type="button"
             onClick={() => openAddModal()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold rounded-lg transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>Input Pengeluaran Batubara</span>
@@ -1089,7 +1279,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg border border-slate-300 transition-colors shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-800 text-xs font-semibold rounded-lg border border-slate-300 transition-colors shadow-xs cursor-pointer whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5 text-emerald-700" />
             <span>Ekspor CSV / Excel</span>
@@ -1885,7 +2075,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {periodicBoilerRecap.rows.map((row) => {
+                  {paginatedRecapRows.map((row) => {
                     const fbc1Pct = row.totalKg > 0 ? (row.fbc1Kg / row.totalKg) * 100 : 0;
                     const fbc2Pct = row.totalKg > 0 ? (row.fbc2Kg / row.totalKg) * 100 : 0;
 
@@ -2047,6 +2237,49 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   </tr>
                 </tfoot>
               </table>
+
+              {/* Pagination Bar Rekap Periode (10 data per halaman) */}
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 bg-slate-50 border-t border-slate-300 text-xs">
+                <div className="text-slate-600 font-mono-num">
+                  Menampilkan <strong className="text-slate-900">{recapStartIndex + 1}</strong>–<strong className="text-slate-900">{recapEndIndex}</strong> dari <strong className="text-slate-900">{periodicBoilerRecap.rows.length}</strong> periode
+                </div>
+
+                {recapTotalPages > 1 && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeRecapCurrentPage <= 1}
+                      onClick={() => setRecapCurrentPage((p) => Math.max(1, p - 1))}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                        safeRecapCurrentPage <= 1
+                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                          : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300 cursor-pointer'
+                      }`}
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Sebelumnya</span>
+                    </button>
+
+                    <span className="px-2.5 py-1 rounded bg-white border border-slate-300 font-mono-num font-bold text-slate-800">
+                      {safeRecapCurrentPage} / {recapTotalPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      disabled={safeRecapCurrentPage >= recapTotalPages}
+                      onClick={() => setRecapCurrentPage((p) => Math.min(recapTotalPages, p + 1))}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                        safeRecapCurrentPage >= recapTotalPages
+                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                          : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300 cursor-pointer'
+                      }`}
+                    >
+                      <span>Berikutnya</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -2409,23 +2642,23 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   </div>
                 )}
 
-                {/* Mode Tanggal Pengeluaran: Harian vs Per Periode */}
+                {/* Mode Input Pengeluaran: Harian vs Per Periode vs Tempel Data Excel */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-4 space-y-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <CalendarRange className="w-4 h-4 text-amber-600 shrink-0" />
                       <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
-                        Mode Tanggal Pengeluaran
+                        Mode Input Pengeluaran
                       </span>
                     </div>
 
-                    <div className="inline-flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-300 shadow-2xs">
+                    <div className="inline-flex flex-wrap items-center gap-1 bg-white p-1 rounded-lg border border-slate-300 shadow-2xs">
                       <button
                         type="button"
                         onClick={() =>
                           setFormState((prev) => ({ ...prev, dateMode: 'DAILY' }))
                         }
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           formState.dateMode === 'DAILY'
                             ? 'bg-amber-500 text-slate-950 shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -2445,7 +2678,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                             periodEndDate: prev.periodEndDate || prev.date || todayStr,
                           }))
                         }
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           formState.dateMode === 'PERIOD'
                             ? 'bg-amber-500 text-slate-950 shadow-2xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -2454,10 +2687,407 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                         <CalendarRange className="w-3.5 h-3.5" />
                         <span>Per Periode (Dari – Sampai)</span>
                       </button>
+
+                      {!editingRecord && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormError(null);
+                            setPasteError(null);
+                            setFormState((prev) => ({
+                              ...prev,
+                              dateMode: 'EXCEL_PASTE',
+                            }));
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                            formState.dateMode === 'EXCEL_PASTE'
+                              ? 'bg-emerald-600 text-white shadow-2xs'
+                              : 'text-emerald-800 hover:bg-emerald-50'
+                          }`}
+                        >
+                          <ClipboardPaste className="w-3.5 h-3.5" />
+                          <span>Tempel Data Excel</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {formState.dateMode === 'DAILY' ? (
+                  {formState.dateMode === 'EXCEL_PASTE' ? (
+                    <div className="space-y-4 pt-1 text-xs">
+                      {pasteError && (
+                        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 font-semibold flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                            <span>{pasteError}</span>
+                          </div>
+                          {parsedPasteResult.invalidCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleRemoveInvalidPasteRows}
+                              className="px-2.5 py-1 rounded-md bg-white border border-rose-300 text-rose-700 hover:bg-rose-100 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                            >
+                              Hapus {parsedPasteResult.invalidCount} Baris Bermasalah
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="rounded-xl border border-emerald-200 bg-white p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-2">
+                            <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span className="font-extrabold text-slate-900 text-xs">
+                              Input Massal via Copy-Paste Draft Excel / Google Sheets
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={handleCopyPasteHeaderToClipboard}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              {copiedPasteHeader ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  <span className="text-emerald-700 font-bold">Header Tersalin!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 text-slate-600" />
+                                  <span>Salin Header ke Excel</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleDownloadPasteTemplateCsv}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Download className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>Unduh Template Excel (.CSV)</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={handleInsertSamplePasteData}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <ClipboardPaste className="w-3.5 h-3.5 text-sky-700" />
+                              <span>Isi Contoh Draft</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-300">
+                          <button
+                            type="button"
+                            onClick={() => setPasteFormatMode('STANDARD_11')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                              pasteFormatMode === 'STANDARD_11'
+                                ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Format Lengkap Tabel / Ekspor (11 Kolom)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPasteFormatMode('COMPACT_8')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                              pasteFormatMode === 'COMPACT_8'
+                                ? 'bg-amber-500 text-slate-950 shadow-2xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Format Ringkas Harian (8 Kolom)
+                          </button>
+                        </div>
+
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
+                          <div className="text-[11px] font-bold text-slate-700 mb-1.5">
+                            Urutan Kolom di Excel (baris header paling atas otomatis dilewati jika ikut tersalin):
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 font-mono-num text-[11px] text-slate-700">
+                            {(pasteFormatMode === 'COMPACT_8' ? COMPACT_8_HEADERS : STANDARD_11_HEADERS).map(
+                              (colName, idx, arr) => (
+                                <React.Fragment key={colName}>
+                                  <span className="font-semibold text-slate-900">
+                                    {idx + 1}. {colName}
+                                  </span>
+                                  {idx < arr.length - 1 && (
+                                    <span className="text-slate-400" aria-hidden="true">
+                                      →
+                                    </span>
+                                  )}
+                                </React.Fragment>
+                              )
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-1.5">
+                            Tips: Tanggal bisa format <span className="font-mono-num font-semibold text-slate-700">04/12/2026</span> atau <span className="font-mono-num font-semibold text-slate-700">2026-12-04</span> · Shift bisa tulis <span className="font-mono-num font-semibold text-slate-700">1 / SHIFT 1 / ALL SHIFT</span> · Unit Tujuan bisa tulis <span className="font-mono-num font-semibold text-slate-700">FBC 1 / Boiler FBC 1</span> · Jika kolom Qty (Kg) kosong tetapi Qty (Ton) diisi, sistem otomatis konversi Ton ke Kg.
+                          </p>
+                        </div>
+
+                        {/* Nilai Default Fallback */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Jam Default (jika kosong)
+                            </label>
+                            <input
+                              type="time"
+                              value={pasteDefaults.defaultTime}
+                              onChange={(e) =>
+                                setPasteDefaults((prev) => ({ ...prev, defaultTime: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono-num"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Shift Default (jika kosong)
+                            </label>
+                            <select
+                              value={pasteDefaults.defaultShift}
+                              onChange={(e) =>
+                                setPasteDefaults((prev) => ({
+                                  ...prev,
+                                  defaultShift: e.target.value as OutgoingPasteDefaults['defaultShift'],
+                                }))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold cursor-pointer"
+                            >
+                              <option value="SHIFT 1">SHIFT 1</option>
+                              <option value="SHIFT 2">SHIFT 2</option>
+                              <option value="SHIFT 3">SHIFT 3</option>
+                              <option value="ALL SHIFT">ALL SHIFT (1–3)</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Stockpile Default (jika kosong)
+                            </label>
+                            <input
+                              type="text"
+                              list="outgoing-stockpile-options"
+                              placeholder="Coal Storage"
+                              value={pasteDefaults.defaultStockpile}
+                              onChange={(e) =>
+                                setPasteDefaults((prev) => ({ ...prev, defaultStockpile: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Alat Default (jika kosong)
+                            </label>
+                            <input
+                              type="text"
+                              list="outgoing-equipment-options"
+                              placeholder="Wheel Loader"
+                              value={pasteDefaults.defaultEquipment}
+                              onChange={(e) =>
+                                setPasteDefaults((prev) => ({ ...prev, defaultEquipment: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Operator Default (jika kosong)
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Opsional: nama operator"
+                              value={pasteDefaults.defaultOperator}
+                              onChange={(e) =>
+                                setPasteDefaults((prev) => ({ ...prev, defaultOperator: e.target.value }))
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Kotak Paste */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="outgoing-excel-paste-textarea" className="text-xs font-bold text-slate-800">
+                            Tempel Data dari Excel / Google Sheets (Ctrl+V di sini):
+                          </label>
+                          {pasteRawText.trim().length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPasteRawText('');
+                                setPasteError(null);
+                              }}
+                              className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 underline cursor-pointer"
+                            >
+                              Bersihkan Teks
+                            </button>
+                          )}
+                        </div>
+
+                        <textarea
+                          id="outgoing-excel-paste-textarea"
+                          rows={6}
+                          value={pasteRawText}
+                          onChange={(e) => {
+                            setPasteRawText(e.target.value);
+                            if (pasteError) setPasteError(null);
+                          }}
+                          placeholder={
+                            pasteFormatMode === 'COMPACT_8'
+                              ? 'Blok baris data di Excel lalu Ctrl+C -> Ctrl+V di kotak ini...\nContoh:\n04/12/2026\tSHIFT 1\tBoiler FBC 1\tCoal Storage\t18500\tWheel Loader\tBudi\tFeeding pagi'
+                              : 'Blok baris data di Excel lalu Ctrl+C -> Ctrl+V di kotak ini...\nContoh:\n04/12/2026\t08:00\tSHIFT 1\tBoiler FBC 1\tCoal Storage\t18500\t18.50\tWheel Loader\tBudi\tHendra\tFeeding pagi'
+                          }
+                          className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white font-mono-num text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
+                        />
+                      </div>
+
+                      {/* Tabel Pratinjau */}
+                      {parsedPasteResult.rows.length > 0 && (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              <span className="font-bold text-slate-900">
+                                Pratinjau Data Terbaca ({parsedPasteResult.rows.length} baris)
+                              </span>
+                              {parsedPasteResult.skippedHeader && (
+                                <span className="text-[11px] text-sky-800 font-medium">
+                                  · Baris header Excel otomatis dilewati
+                                </span>
+                              )}
+                              <span className="text-[11px] text-emerald-800 font-bold font-mono-num">
+                                · {parsedPasteResult.validPayloads.length} siap simpan
+                              </span>
+                              {parsedPasteResult.invalidCount > 0 && (
+                                <span className="text-[11px] text-rose-700 font-bold font-mono-num">
+                                  · {parsedPasteResult.invalidCount} perlu diperbaiki
+                                </span>
+                              )}
+                            </div>
+
+                            {parsedPasteResult.invalidCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={handleRemoveInvalidPasteRows}
+                                className="px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 text-[11px] font-bold cursor-pointer"
+                              >
+                                Hapus Baris Bermasalah ({parsedPasteResult.invalidCount})
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="overflow-x-auto max-h-72 rounded-xl border border-slate-300 bg-white">
+                            <table className="w-full text-left text-[11.5px] border-collapse">
+                              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 font-bold uppercase text-[10.5px] border-b border-slate-300">
+                                <tr>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Baris</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Tanggal / Jam</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Shift</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Unit Tujuan</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Stockpile</th>
+                                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Qty (Kg)</th>
+                                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Ton</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Alat</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Operator</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Keterangan</th>
+                                  <th className="py-2.5 px-2.5 whitespace-nowrap">Status / Validasi</th>
+                                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Hapus</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-200 bg-white">
+                                {parsedPasteResult.rows.map((row) => (
+                                  <tr
+                                    key={row.rowIndex}
+                                    className={row.isValid ? 'hover:bg-slate-50' : 'bg-rose-50/75'}
+                                  >
+                                    <td className="py-2 px-2.5 font-mono-num text-slate-500 whitespace-nowrap">
+                                      #{row.rowIndex}
+                                    </td>
+                                    <td className="py-2 px-2.5 font-mono-num whitespace-nowrap">
+                                      <div className="font-bold text-slate-900">
+                                        {row.preview.date ? formatDisplayDate(row.preview.date) : '-'}
+                                      </div>
+                                      <div className="text-[10.5px] text-slate-500">
+                                        {row.preview.time || '-'} WIB
+                                      </div>
+                                    </td>
+                                    <td className="py-2 px-2.5 font-mono-num font-bold text-slate-800 whitespace-nowrap">
+                                      {row.preview.shift}
+                                    </td>
+                                    <td className="py-2 px-2.5 font-bold text-slate-900 whitespace-nowrap">
+                                      {row.preview.destinationUnit || '-'}
+                                    </td>
+                                    <td className="py-2 px-2.5 text-slate-700 whitespace-nowrap">
+                                      {row.preview.sourceStockpile || '-'}
+                                    </td>
+                                    <td className="py-2 px-2.5 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
+                                      {row.preview.quantityKg > 0
+                                        ? `${row.preview.quantityKg.toLocaleString('id-ID')} kg`
+                                        : '-'}
+                                    </td>
+                                    <td className="py-2 px-2.5 text-right font-mono-num font-bold text-amber-900 whitespace-nowrap">
+                                      {row.preview.quantityKg > 0
+                                        ? `${row.preview.quantityTons.toFixed(2)} T`
+                                        : '-'}
+                                    </td>
+                                    <td className="py-2 px-2.5 text-slate-700 whitespace-nowrap">
+                                      {row.preview.equipmentUsed || '-'}
+                                    </td>
+                                    <td className="py-2 px-2.5 whitespace-nowrap">
+                                      <div className="font-semibold text-slate-900">
+                                        {row.preview.operatorName || '-'}
+                                      </div>
+                                      {row.preview.supervisorName && (
+                                        <div className="text-[10px] text-slate-500">
+                                          SL: {row.preview.supervisorName}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-2.5 max-w-[190px] text-slate-700 truncate" title={row.preview.notes || ''}>
+                                      {row.preview.notes || '-'}
+                                    </td>
+                                    <td className="py-2 px-2.5 min-w-[180px]">
+                                      {row.isValid ? (
+                                        <span className="inline-flex items-center gap-1 text-emerald-700 font-bold">
+                                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                          <span>Siap Simpan</span>
+                                        </span>
+                                      ) : (
+                                        <div className="text-rose-700 font-semibold leading-snug">
+                                          {row.errors.join(' · ')}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-2.5 text-right whitespace-nowrap">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemovePasteRowByLineNo(row.rowIndex)}
+                                        className="p-1 rounded text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                        title="Hapus baris ini"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : formState.dateMode === 'DAILY' ? (
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -2752,337 +3382,392 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
                   )}
                 </div>
 
-                {/* Panel Penyesuaian / Samakan Saldo Akhir Stok Aktual */}
-                <div
-                  className={`rounded-xl border p-4 transition-colors space-y-3 ${
-                    formState.matchStockBalance
-                      ? 'bg-sky-50/75 border-sky-300'
-                      : 'bg-white border-slate-200'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={formState.matchStockBalance}
-                        onChange={(e) => handleToggleMatchStockBalance(e.target.checked)}
-                        className="w-4 h-4 accent-sky-600 rounded cursor-pointer"
-                      />
-                      <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
-                        <SlidersHorizontal className="w-4 h-4 text-sky-700" />
-                        <span>Samakan dengan Kondisi Saldo Akhir Stok Aktual (Stock Opname)</span>
-                      </span>
-                    </label>
-
-                    <span className="text-[11px] font-mono-num font-semibold text-slate-600">
-                      Saldo Sistem Saat Ini:{' '}
-                      <strong className="text-slate-900">
-                        {baseStockBalanceKg.toLocaleString('id-ID')} Kg
-                      </strong>{' '}
-                      ({(baseStockBalanceKg / 1000).toLocaleString('id-ID', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}{' '}
-                      Ton)
-                    </span>
-                  </div>
-
-                  {formState.matchStockBalance && (
-                    <div className="space-y-3 pt-1">
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <div className="rounded-lg bg-white border border-slate-200 p-3">
-                          <div className="text-[11px] font-semibold text-slate-500">
-                            Saldo Stok Sistem Saat Ini
-                          </div>
-                          <div className="text-base font-extrabold text-slate-900 font-mono-num mt-0.5">
-                            {baseStockBalanceKg.toLocaleString('id-ID')} Kg
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-mono-num">
-                            {(baseStockBalanceKg / 1000).toLocaleString('id-ID', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}{' '}
-                            Ton
-                          </div>
-                        </div>
-
-                        <div className="rounded-lg bg-white border-2 border-sky-400 p-3">
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <label className="text-[11px] font-bold text-sky-900">
-                              Target Saldo Akhir Aktual (Kg) *
-                            </label>
-                            {formState.targetEndingStockKg !== String(PRESET_TARGET_STOCK_BALANCE_KG) && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleTargetEndingStockChange(String(PRESET_TARGET_STOCK_BALANCE_KG))
-                                }
-                                className="text-[10.5px] font-bold text-sky-700 hover:text-sky-900 underline cursor-pointer"
-                              >
-                                Preset 40.214 Kg
-                              </button>
-                            )}
-                          </div>
-                          <input
-                            type="number"
-                            min={0}
-                            step="1"
-                            placeholder="Contoh: 40214"
-                            value={formState.targetEndingStockKg}
-                            onChange={(e) => handleTargetEndingStockChange(e.target.value)}
-                            className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-sm font-mono-num font-extrabold text-sky-950 focus:outline-none focus:border-sky-500"
-                          />
-                        </div>
-
-                        <div className="rounded-lg bg-emerald-50 border border-emerald-300 p-3">
-                          <div className="text-[11px] font-bold text-emerald-800">
-                            Qty Pengeluaran Otomatis
-                          </div>
-                          <div className="text-base font-extrabold text-emerald-950 font-mono-num mt-0.5">
-                            {reconciliationPreview?.isValid
-                              ? `${reconciliationPreview.requiredOutgoingKg.toLocaleString('id-ID')} Kg`
-                              : '0 Kg'}
-                          </div>
-                          <div className="text-[11px] text-emerald-800 font-mono-num">
-                            {reconciliationPreview?.isValid
-                              ? `${(reconciliationPreview.requiredOutgoingKg / 1000).toLocaleString('id-ID', {
-                                  minimumFractionDigits: 2,
-                                  maximumFractionDigits: 2,
-                                })} Ton`
-                              : 'Menunggu target valid'}
-                          </div>
-                        </div>
-                      </div>
-
-                      {reconciliationPreview?.isValid ? (
-                        <div className="flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-300 px-3 py-2 text-xs font-semibold text-emerald-900">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>
-                            Setelah disimpan, Estimasi Saldo Stok Batubara sistem akan tepat menjadi{' '}
-                            <strong className="font-mono-num">
-                              {projectedEndingStockKg.toLocaleString('id-ID')} Kg (
-                              {(projectedEndingStockKg / 1000).toLocaleString('id-ID', {
-                                minimumFractionDigits: 2,
-                                maximumFractionDigits: 2,
-                              })}{' '}
-                              Ton)
-                            </strong>
-                            .
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-800">
-                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                          <span>{reconciliationPreview?.message}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Unit Tujuan / Pemakaian *
-                    </label>
-                    <select
-                      required
-                      value={formState.destinationUnit}
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, destinationUnit: e.target.value }))
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-semibold cursor-pointer"
-                    >
-                      {unitSuggestions.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Asal Stockpile Batubara *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      list="outgoing-stockpile-options"
-                      placeholder="Contoh: Coal Storage"
-                      value={formState.sourceStockpile}
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, sourceStockpile: e.target.value }))
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
-                    />
-                    <datalist id="outgoing-stockpile-options">
-                      {stockpileSuggestions.map((sp) => (
-                        <option key={sp} value={sp} />
-                      ))}
-                    </datalist>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
-                      <span>
-                        {formState.matchStockBalance
-                          ? 'Qty Pengeluaran Penyesuaian Saldo (Kg) *'
-                          : formState.dateMode === 'PERIOD'
-                            ? 'Total Qty Pengeluaran Periode (Kg) *'
-                            : formState.shift === 'ALL SHIFT'
-                              ? 'Qty Pengeluaran Total Shift 1–3 (Kg) *'
-                              : 'Qty Pengeluaran (Kg) *'}
-                      </span>
-                      <span className="font-mono-num text-amber-800 font-bold">
-                        ≈ {parsedPreviewTons} Ton
-                      </span>
-                    </label>
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      step="any"
-                      readOnly={formState.matchStockBalance}
-                      placeholder="Contoh: 15000"
-                      value={
+                {formState.dateMode !== 'EXCEL_PASTE' && (
+                  <>
+                    {/* Panel Penyesuaian / Samakan Saldo Akhir Stok Aktual */}
+                    <div
+                      className={`rounded-xl border p-4 transition-colors space-y-3 ${
                         formState.matchStockBalance
-                          ? reconciliationPreview?.isValid
-                            ? String(reconciliationPreview.requiredOutgoingKg)
-                            : ''
-                          : formState.quantityKg
-                      }
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, quantityKg: e.target.value }))
-                      }
-                      className={`w-full px-3.5 py-2.5 rounded-lg border text-xs sm:text-sm font-mono-num font-bold ${
-                        formState.matchStockBalance
-                          ? 'border-sky-300 bg-sky-50/70 text-sky-950 cursor-not-allowed'
-                          : 'border-slate-300'
+                          ? 'bg-sky-50/75 border-sky-300'
+                          : 'bg-white border-slate-200'
                       }`}
-                    />
-                    {formState.matchStockBalance ? (
-                      <p className="mt-1 text-[11px] text-sky-800 font-medium">
-                        Terhitung otomatis dari selisih saldo sistem dikurangi target saldo akhir aktual.
-                      </p>
-                    ) : (
-                      effectiveQuantityKg > 0 && (
-                        <p className="mt-1 text-[11px] text-slate-600 font-mono-num">
-                          Estimasi saldo akhir setelah simpan:{' '}
-                          <strong
-                            className={
-                              projectedEndingStockKg < 0 ? 'text-rose-700' : 'text-slate-900'
-                            }
-                          >
-                            {projectedEndingStockKg.toLocaleString('id-ID')} Kg
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={formState.matchStockBalance}
+                            onChange={(e) => handleToggleMatchStockBalance(e.target.checked)}
+                            className="w-4 h-4 accent-sky-600 rounded cursor-pointer"
+                          />
+                          <span className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                            <SlidersHorizontal className="w-4 h-4 text-sky-700" />
+                            <span>Samakan dengan Kondisi Saldo Akhir Stok Aktual (Stock Opname)</span>
+                          </span>
+                        </label>
+
+                        <span className="text-[11px] font-mono-num font-semibold text-slate-600">
+                          Saldo Sistem Saat Ini:{' '}
+                          <strong className="text-slate-900">
+                            {baseStockBalanceKg.toLocaleString('id-ID')} Kg
                           </strong>{' '}
-                          ({(projectedEndingStockKg / 1000).toLocaleString('id-ID', {
+                          ({(baseStockBalanceKg / 1000).toLocaleString('id-ID', {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
                           })}{' '}
                           Ton)
-                        </p>
-                      )
-                    )}
-                  </div>
+                        </span>
+                      </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Alat / Armada Pengangkut
-                    </label>
-                    <input
-                      type="text"
-                      list="outgoing-equipment-options"
-                      placeholder="Contoh: Wheel Loader / Belt Conveyor"
-                      value={formState.equipmentUsed}
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, equipmentUsed: e.target.value }))
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
-                    />
-                    <datalist id="outgoing-equipment-options">
-                      {DEFAULT_EQUIPMENTS.map((eq) => (
-                        <option key={eq} value={eq} />
-                      ))}
-                    </datalist>
-                  </div>
-                </div>
+                      {formState.matchStockBalance && (
+                        <div className="space-y-3 pt-1">
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div className="rounded-lg bg-white border border-slate-200 p-3">
+                              <div className="text-[11px] font-semibold text-slate-500">
+                                Saldo Stok Sistem Saat Ini
+                              </div>
+                              <div className="text-base font-extrabold text-slate-900 font-mono-num mt-0.5">
+                                {baseStockBalanceKg.toLocaleString('id-ID')} Kg
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono-num">
+                                {(baseStockBalanceKg / 1000).toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                Ton
+                              </div>
+                            </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Nama Operator *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Masukkan nama operator"
-                      value={formState.operatorName}
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, operatorName: e.target.value }))
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
-                    />
-                  </div>
+                            <div className="rounded-lg bg-white border-2 border-sky-400 p-3">
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <label className="text-[11px] font-bold text-sky-900">
+                                  Target Saldo Akhir Aktual (Kg) *
+                                </label>
+                                {formState.targetEndingStockKg !== String(PRESET_TARGET_STOCK_BALANCE_KG) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleTargetEndingStockChange(String(PRESET_TARGET_STOCK_BALANCE_KG))
+                                    }
+                                    className="text-[10.5px] font-bold text-sky-700 hover:text-sky-900 underline cursor-pointer"
+                                  >
+                                    Preset 40.214 Kg
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="number"
+                                min={0}
+                                step="1"
+                                placeholder="Contoh: 40214"
+                                value={formState.targetEndingStockKg}
+                                onChange={(e) => handleTargetEndingStockChange(e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-sm font-mono-num font-extrabold text-sky-950 focus:outline-none focus:border-sky-500"
+                              />
+                            </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                      Shift Leader
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Opsional: nama Shift Leader"
-                      value={formState.supervisorName}
-                      onChange={(e) =>
-                        setFormState((prev) => ({ ...prev, supervisorName: e.target.value }))
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
-                    />
-                  </div>
-                </div>
+                            <div className="rounded-lg bg-emerald-50 border border-emerald-300 p-3">
+                              <div className="text-[11px] font-bold text-emerald-800">
+                                Qty Pengeluaran Otomatis
+                              </div>
+                              <div className="text-base font-extrabold text-emerald-950 font-mono-num mt-0.5">
+                                {reconciliationPreview?.isValid
+                                  ? `${reconciliationPreview.requiredOutgoingKg.toLocaleString('id-ID')} Kg`
+                                  : '0 Kg'}
+                              </div>
+                              <div className="text-[11px] text-emerald-800 font-mono-num">
+                                {reconciliationPreview?.isValid
+                                  ? `${(reconciliationPreview.requiredOutgoingKg / 1000).toLocaleString('id-ID', {
+                                      minimumFractionDigits: 2,
+                                      maximumFractionDigits: 2,
+                                    })} Ton`
+                                  : 'Menunggu target valid'}
+                              </div>
+                            </div>
+                          </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Keterangan Operasional
-                  </label>
-                  <textarea
-                    rows={4}
-                    placeholder="Catatan tambahan (misal: pemakaian rutin feeding boiler shift pagi, total akumulasi shift 1-3, kondisi batubara, dll.)"
-                    value={formState.notes}
-                    onChange={(e) => setFormState((prev) => ({ ...prev, notes: e.target.value }))}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
-                  />
-                </div>
+                          {reconciliationPreview?.isValid ? (
+                            <div className="flex items-center gap-2 rounded-lg bg-emerald-50 border border-emerald-300 px-3 py-2 text-xs font-semibold text-emerald-900">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>
+                                Setelah disimpan, Estimasi Saldo Stok Batubara sistem akan tepat menjadi{' '}
+                                <strong className="font-mono-num">
+                                  {projectedEndingStockKg.toLocaleString('id-ID')} Kg (
+                                  {(projectedEndingStockKg / 1000).toLocaleString('id-ID', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}{' '}
+                                  Ton)
+                                </strong>
+                                .
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs font-semibold text-rose-800">
+                              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                              <span>{reconciliationPreview?.message}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Unit Tujuan / Pemakaian *
+                        </label>
+                        <select
+                          required
+                          value={formState.destinationUnit}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, destinationUnit: e.target.value }))
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm font-semibold cursor-pointer"
+                        >
+                          {unitSuggestions.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Asal Stockpile Batubara *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          list="outgoing-stockpile-options"
+                          placeholder="Contoh: Coal Storage"
+                          value={formState.sourceStockpile}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, sourceStockpile: e.target.value }))
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="flex items-center justify-between text-xs font-bold text-slate-700 mb-1.5">
+                          <span>
+                            {formState.matchStockBalance
+                              ? 'Qty Pengeluaran Penyesuaian Saldo (Kg) *'
+                              : formState.dateMode === 'PERIOD'
+                                ? 'Total Qty Pengeluaran Periode (Kg) *'
+                                : formState.shift === 'ALL SHIFT'
+                                  ? 'Qty Pengeluaran Total Shift 1–3 (Kg) *'
+                                  : 'Qty Pengeluaran (Kg) *'}
+                          </span>
+                          <span className="font-mono-num text-amber-800 font-bold">
+                            ≈ {parsedPreviewTons} Ton
+                          </span>
+                        </label>
+                        <input
+                          type="number"
+                          required
+                          min={1}
+                          step="any"
+                          readOnly={formState.matchStockBalance}
+                          placeholder="Contoh: 15000"
+                          value={
+                            formState.matchStockBalance
+                              ? reconciliationPreview?.isValid
+                                ? String(reconciliationPreview.requiredOutgoingKg)
+                                : ''
+                              : formState.quantityKg
+                          }
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, quantityKg: e.target.value }))
+                          }
+                          className={`w-full px-3.5 py-2.5 rounded-lg border text-xs sm:text-sm font-mono-num font-bold ${
+                            formState.matchStockBalance
+                              ? 'border-sky-300 bg-sky-50/70 text-sky-950 cursor-not-allowed'
+                              : 'border-slate-300'
+                          }`}
+                        />
+                        {formState.matchStockBalance ? (
+                          <p className="mt-1 text-[11px] text-sky-800 font-medium">
+                            Terhitung otomatis dari selisih saldo sistem dikurangi target saldo akhir aktual.
+                          </p>
+                        ) : (
+                          effectiveQuantityKg > 0 && (
+                            <p className="mt-1 text-[11px] text-slate-600 font-mono-num">
+                              Estimasi saldo akhir setelah simpan:{' '}
+                              <strong
+                                className={
+                                  projectedEndingStockKg < 0 ? 'text-rose-700' : 'text-slate-900'
+                                }
+                              >
+                                {projectedEndingStockKg.toLocaleString('id-ID')} Kg
+                              </strong>{' '}
+                              ({(projectedEndingStockKg / 1000).toLocaleString('id-ID', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              Ton)
+                            </p>
+                          )
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Alat / Armada Pengangkut
+                        </label>
+                        <input
+                          type="text"
+                          list="outgoing-equipment-options"
+                          placeholder="Contoh: Wheel Loader / Belt Conveyor"
+                          value={formState.equipmentUsed}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, equipmentUsed: e.target.value }))
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Nama Operator *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Masukkan nama operator"
+                          value={formState.operatorName}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, operatorName: e.target.value }))
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                          Shift Leader
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Opsional: nama Shift Leader"
+                          value={formState.supervisorName}
+                          onChange={(e) =>
+                            setFormState((prev) => ({ ...prev, supervisorName: e.target.value }))
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                        Keterangan Operasional
+                      </label>
+                      <textarea
+                        rows={4}
+                        placeholder="Catatan tambahan (misal: pemakaian rutin feeding boiler shift pagi, total akumulasi shift 1-3, kondisi batubara, dll.)"
+                        value={formState.notes}
+                        onChange={(e) => setFormState((prev) => ({ ...prev, notes: e.target.value }))}
+                        className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs sm:text-sm"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <datalist id="outgoing-stockpile-options">
+                  {stockpileSuggestions.map((sp) => (
+                    <option key={sp} value={sp} />
+                  ))}
+                </datalist>
+                <datalist id="outgoing-equipment-options">
+                  {DEFAULT_EQUIPMENTS.map((eq) => (
+                    <option key={eq} value={eq} />
+                  ))}
+                </datalist>
               </div>
 
               {/* Footer Sticky */}
-              <div className="flex items-center justify-end gap-2.5 px-5 sm:px-7 py-4 border-t border-slate-200 bg-slate-50 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsFormModalOpen(false)}
-                  className="px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors shadow-xs cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>
-                    {editingRecord
-                      ? 'Simpan Perubahan'
-                      : formState.dateMode === 'PERIOD' &&
-                          formState.periodSaveMode === 'SPLIT_DAILY' &&
-                          periodDayCount > 1
-                        ? `Simpan ${periodDayCount} Catatan Harian`
-                        : formState.matchStockBalance
-                          ? 'Simpan & Samakan Saldo'
-                          : 'Simpan Pengeluaran'}
-                  </span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 sm:px-7 py-4 border-t border-slate-200 bg-slate-50 shrink-0">
+                <div className="text-xs text-slate-700 font-mono-num">
+                  {formState.dateMode === 'EXCEL_PASTE' &&
+                    (parsedPasteResult.validPayloads.length > 0 ? (
+                      <>
+                        Siap simpan:{' '}
+                        <strong className="text-slate-950">
+                          {parsedPasteResult.validPayloads.length} data
+                        </strong>{' '}
+                        · Total{' '}
+                        <strong className="text-amber-900">
+                          {parsedPasteResult.totalValidKg.toLocaleString('id-ID')} Kg (
+                          {parsedPasteResult.totalValidTons.toLocaleString('id-ID', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          Ton)
+                        </strong>{' '}
+                        · Estimasi saldo akhir:{' '}
+                        <strong
+                          className={
+                            pasteProjectedBalanceKg < 0 ? 'text-rose-700' : 'text-emerald-800'
+                          }
+                        >
+                          {pasteProjectedBalanceKg.toLocaleString('id-ID')} Kg
+                        </strong>
+                      </>
+                    ) : (
+                      <span className="text-slate-500">
+                        Tempelkan data dari Excel di atas untuk melihat total &amp; estimasi saldo stok.
+                      </span>
+                    ))}
+                </div>
+
+                <div className="flex items-center gap-2.5 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setIsFormModalOpen(false)}
+                    className="px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={
+                      formState.dateMode === 'EXCEL_PASTE' &&
+                      (parsedPasteResult.validPayloads.length === 0 ||
+                        parsedPasteResult.invalidCount > 0)
+                    }
+                    className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold transition-colors shadow-xs ${
+                      formState.dateMode === 'EXCEL_PASTE' &&
+                      (parsedPasteResult.validPayloads.length === 0 ||
+                        parsedPasteResult.invalidCount > 0)
+                        ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-amber-500 hover:bg-amber-600 text-slate-950 cursor-pointer'
+                    }`}
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>
+                      {editingRecord
+                        ? 'Simpan Perubahan'
+                        : formState.dateMode === 'EXCEL_PASTE'
+                          ? parsedPasteResult.validPayloads.length > 0
+                            ? `Simpan ${parsedPasteResult.validPayloads.length} Data Pengeluaran`
+                            : 'Simpan Data Pengeluaran'
+                          : formState.dateMode === 'PERIOD' &&
+                              formState.periodSaveMode === 'SPLIT_DAILY' &&
+                              periodDayCount > 1
+                            ? `Simpan ${periodDayCount} Catatan Harian`
+                            : formState.matchStockBalance
+                              ? 'Simpan & Samakan Saldo'
+                              : 'Simpan Pengeluaran'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
