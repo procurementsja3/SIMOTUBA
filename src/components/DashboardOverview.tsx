@@ -2555,11 +2555,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                             >
                               {po.supplierName}
                             </div>
-                            <div className="text-[10.5px] text-[#785337] font-mono-num mt-0.5">
-                              {receivedRitCount} Rit aktual
-                              {scheduledRitCount > 0 ? ` · ${scheduledRitCount} Jadwal` : ''}
-                              {lastDeliveryIso ? ` · Terakhir ${lastDeliveryLabel}` : ''}
-                            </div>
+                            {(scheduledRitCount > 0 || Boolean(lastDeliveryIso)) && (
+                              <div className="text-[10.5px] text-[#785337] font-mono-num mt-0.5">
+                                {scheduledRitCount > 0 ? `${scheduledRitCount} Jadwal` : ''}
+                                {scheduledRitCount > 0 && lastDeliveryIso ? ' · ' : ''}
+                                {lastDeliveryIso ? `Terakhir ${lastDeliveryLabel}` : ''}
+                              </div>
+                            )}
                           </td>
 
                           {/* 2. QTY PO KESELURUHAN */}
@@ -2799,14 +2801,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                               <div className="rounded-lg bg-amber-50/70 border border-amber-200/80 px-3 py-2">
                                 <div className="inline-flex items-center gap-1.5 text-[11px] font-black text-amber-900">
                                   <Clock className="w-3.5 h-3.5 shrink-0 text-amber-700" />
-                                  <span>Sisa Kurang &gt; {tolPct}% (Outstanding)</span>
+                                  <span>
+                                    Kurang {Math.abs(variancePct).toFixed(2)}% (Belum Capai {100 - tolPct}%)
+                                  </span>
                                 </div>
                                 <div className="text-[10.5px] font-mono-num font-semibold text-slate-700 mt-1">
-                                  Min.{' '}
+                                  Butuh{' '}
                                   <span className="font-extrabold text-amber-900">
-                                    +{Math.round(needToMinTolKg).toLocaleString('id-ID')} Kg
+                                    {Math.round(needToMinTolKg).toLocaleString('id-ID')} Kg
                                   </span>{' '}
-                                  lagi utk masuk batas -{tolPct}% ({100 - tolPct}%)
+                                  lagi utk capai batas min. {100 - tolPct}% (-{tolPct}%)
                                 </div>
                               </div>
                             )}
