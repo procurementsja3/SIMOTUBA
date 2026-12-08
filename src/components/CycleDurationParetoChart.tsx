@@ -229,20 +229,38 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
     })
     .join(' ');
 
+  const isLongestMode = sortMode === 'LONGEST_TO_FASTEST';
+
   return (
-    <div className="rounded-xl border border-slate-300/90 bg-white/95 shadow-2xs overflow-hidden">
+    <div
+      className={`rounded-xl border shadow-2xs overflow-hidden transition-colors ${
+        isLongestMode
+          ? 'border-amber-300/80 bg-amber-50/20'
+          : 'border-sky-300/80 bg-sky-50/20'
+      }`}
+    >
       {/* Header Bar + Toggle Tampilkan / Sembunyikan */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 bg-gradient-to-r from-slate-50 via-amber-50/40 to-slate-50 ${
-          isOpen ? 'border-b border-slate-200' : ''
-        }`}
+        className={`flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 transition-colors ${
+          isLongestMode
+            ? 'bg-gradient-to-r from-amber-50/90 via-stone-50/95 to-amber-50/50'
+            : 'bg-gradient-to-r from-sky-50/90 via-slate-50/95 to-sky-50/50'
+        } ${isOpen ? (isLongestMode ? 'border-b border-amber-200/80' : 'border-b border-sky-200/80') : ''}`}
       >
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-900">
-            <BarChart3 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <BarChart3
+              className={`w-3.5 h-3.5 shrink-0 ${isLongestMode ? 'text-amber-700' : 'text-sky-700'}`}
+            />
             <span>Grafik Pareto Durasi Siklus (Top 5 {modeDirectionLabel})</span>
           </span>
-          <span className="px-2 py-0.5 rounded-md bg-amber-100/90 border border-amber-300 text-[10px] font-bold text-amber-950 truncate max-w-[220px]">
+          <span
+            className={`px-2 py-0.5 rounded-md border text-[10px] font-bold truncate max-w-[220px] ${
+              isLongestMode
+                ? 'bg-amber-100/90 border-amber-300 text-amber-950'
+                : 'bg-sky-100/90 border-sky-300 text-sky-950'
+            }`}
+          >
             {selectedVendorLabel || 'Semua Vendor'}
           </span>
           <span className="text-[10.5px] font-mono-num font-semibold text-slate-600">
@@ -254,47 +272,61 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
           <div
             role="group"
             aria-label="Pilihan Urutan Grafik Pareto"
-            className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 border border-slate-300"
+            className="inline-flex items-center gap-1 rounded-lg bg-white/95 p-0.5 border border-slate-300/90 shadow-2xs"
           >
             <button
               type="button"
               onClick={() => setSortMode('LONGEST_TO_FASTEST')}
-              className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer ${
-                sortMode === 'LONGEST_TO_FASTEST'
-                  ? 'bg-rose-700 shadow-2xs'
-                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] font-bold border transition-colors cursor-pointer ${
+                isLongestMode
+                  ? 'bg-amber-100/90 border-amber-300 text-amber-950 shadow-2xs'
+                  : 'bg-transparent border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
               }`}
             >
-              <span className={sortMode === 'LONGEST_TO_FASTEST' ? 'text-white!' : ''}>
-                Top 5 Terlama → Tercepat
-              </span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isLongestMode ? 'bg-amber-600' : 'bg-slate-400'
+                }`}
+              />
+              <span>Top 5 Terlama → Tercepat</span>
             </button>
             <button
               type="button"
               onClick={() => setSortMode('FASTEST_TO_LONGEST')}
-              className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer ${
-                sortMode === 'FASTEST_TO_LONGEST'
-                  ? 'bg-emerald-700 shadow-2xs'
-                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10.5px] font-bold border transition-colors cursor-pointer ${
+                !isLongestMode
+                  ? 'bg-sky-100/90 border-sky-300 text-sky-950 shadow-2xs'
+                  : 'bg-transparent border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
               }`}
             >
-              <span className={sortMode === 'FASTEST_TO_LONGEST' ? 'text-white!' : ''}>
-                Top 5 Tercepat → Terlama
-              </span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  !isLongestMode ? 'bg-sky-600' : 'bg-slate-400'
+                }`}
+              />
+              <span>Top 5 Tercepat → Terlama</span>
             </button>
           </div>
 
           <button
             type="button"
             onClick={onToggleOpen}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 border-slate-300 border-b-slate-400 bg-white hover:bg-amber-50 hover:border-amber-400 text-[11px] font-bold text-slate-800 transition-colors cursor-pointer shrink-0"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 bg-white text-[11px] font-bold text-slate-800 transition-colors cursor-pointer shrink-0 ${
+              isLongestMode
+                ? 'border-amber-300 border-b-amber-400 hover:bg-amber-50'
+                : 'border-sky-300 border-b-sky-400 hover:bg-sky-50'
+            }`}
             aria-expanded={isOpen}
           >
             <span>{isOpen ? 'Sembunyikan Grafik Pareto' : 'Tampilkan Grafik Pareto'}</span>
             {isOpen ? (
-              <ChevronUp className="w-3.5 h-3.5 text-amber-700" />
+              <ChevronUp
+                className={`w-3.5 h-3.5 ${isLongestMode ? 'text-amber-700' : 'text-sky-700'}`}
+              />
             ) : (
-              <ChevronDown className="w-3.5 h-3.5 text-amber-700" />
+              <ChevronDown
+                className={`w-3.5 h-3.5 ${isLongestMode ? 'text-amber-700' : 'text-sky-700'}`}
+              />
             )}
           </button>
         </div>
@@ -315,7 +347,7 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                   <span className="inline-flex items-center gap-1.5">
                     <span
                       className={`w-2.5 h-2.5 rounded-xs inline-block ${
-                        sortMode === 'LONGEST_TO_FASTEST' ? 'bg-amber-600' : 'bg-emerald-600'
+                        isLongestMode ? 'bg-amber-600' : 'bg-sky-600'
                       }`}
                     />
                     <span>Durasi Siklus Armada ({modeDirectionLabel})</span>
