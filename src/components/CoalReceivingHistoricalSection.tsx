@@ -11,6 +11,7 @@ import {
   Clock,
   Layers,
   ChevronDown,
+  ChevronUp,
   ChevronLeft,
   ChevronRight,
   PlusCircle,
@@ -150,6 +151,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
   const [periodType, setPeriodType] = useState<HistoricalPeriodType>('MINGGUAN');
   const [selectedSupplierFilter, setSelectedSupplierFilter] = useState<string>('ALL');
   const [isRitasePopupOpen, setIsRitasePopupOpen] = useState<boolean>(false);
+  const [isReceivingTableOpen, setIsReceivingTableOpen] = useState<boolean>(false);
 
   // Available distinct suppliers from real transactions
   const availableSuppliers = useMemo(() => {
@@ -1315,20 +1317,37 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
 
           {/* Detailed Historical Data Table */}
           <div className="coal-receiving-blue-card rounded-xl overflow-hidden">
-            <div className="coal-receiving-blue-header px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="p-1.5 rounded-lg bg-white/15 border border-white/25 shadow-2xs">
+            <div className="coal-receiving-blue-header px-4 py-3.5 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-1.5 rounded-lg bg-white/15 border border-white/25 shadow-2xs shrink-0">
                   <Layers className="w-4 h-4 text-sky-100" />
                 </div>
                 <h4 className="text-xs font-extrabold uppercase tracking-wider coal-blue-header-text">
                   Tabel Rincian Penerimaan Batubara ({periodType === 'MINGGUAN' ? 'Mingguan' : periodType === 'BULANAN' ? 'Bulanan' : 'Tahunan'})
                 </h4>
               </div>
-              <div className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white/15 border border-white/30 coal-blue-header-text">
-                Total Record: <strong className="font-mono-num font-extrabold">{historicalData.length}</strong> Periode Riil
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-white/15 border border-white/30 coal-blue-header-text">
+                  Total Record: <strong className="font-mono-num font-extrabold">{historicalData.length}</strong> Periode Riil
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsReceivingTableOpen((prev) => !prev)}
+                  className="coal-blue-toggle-btn inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 border-slate-200 border-b-slate-300 bg-white hover:bg-sky-50 text-[11px] font-bold text-black transition-colors cursor-pointer shadow-2xs shrink-0"
+                  aria-expanded={isReceivingTableOpen}
+                >
+                  <span className="text-black">{isReceivingTableOpen ? 'Sembunyikan Tabel' : 'Tampilkan Tabel'}</span>
+                  {isReceivingTableOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-blue-700" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-blue-700" />
+                  )}
+                </button>
               </div>
             </div>
 
+            {isReceivingTableOpen && (
+            <>
             <div className="overflow-x-auto">
               <table className="coal-receiving-blue-table w-full text-left text-xs text-slate-900">
                 <thead className="font-bold text-[11px] uppercase tracking-wider">
@@ -1665,6 +1684,8 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                   </div>
                 )}
               </div>
+            )}
+            </>
             )}
           </div>
         </>

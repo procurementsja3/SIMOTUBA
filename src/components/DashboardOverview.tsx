@@ -40,6 +40,7 @@ import { TransactionTimelineModal } from './TransactionTimelineModal';
 import { CoalReceivingHistoricalSection } from './CoalReceivingHistoricalSection';
 import { SupplierPerformanceChart } from './SupplierPerformanceChart';
 import { StockVsUsageLineChart } from './StockVsUsageLineChart';
+import { CycleDurationParetoChart } from './CycleDurationParetoChart';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
 import { getLocalTodayDateKey, getEffectiveScheduleStatus } from '../utils/scheduleStatusUtils';
 import { normalizeSupplierName } from '../utils/supplierUtils';
@@ -98,6 +99,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [histColDate, setHistColDate] = useState('');
   const [histColTimeline, setHistColTimeline] = useState('');
   const [historyPage, setHistoryPage] = useState<number>(1);
+  const [cycleVendorFilter, setCycleVendorFilter] = useState<string>('ALL');
+  const [isCycleParetoOpen, setIsCycleParetoOpen] = useState<boolean>(false);
   const HISTORY_PAGE_SIZE = 5;
 
   // Filter khusus untuk tabel Monitoring Outstanding PO & Toleransi (+/- 5%)
@@ -376,7 +379,6 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       scheduleWaitProgressCount: waitProgress,
     };
   }, [schedules, transactions, scheduleTodayDateKey]);
-  const completedCount = allCompleted.length;
 
   // Notifikasi Keterlambatan: Jadwal yang seharusnya ada kiriman namun belum ada kedatangan di Pos Security
   const overdueDeliveryAlerts = useMemo(() => {
@@ -695,6 +697,47 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     };
   }, [poOutstandingToleranceList]);
 
+  const registeredCycleVendors = useMemo(() => {
+    const vendorMap = new Map<string, { name: string; count: number }>();
+
+    const ensureVendor = (rawName?: string | null) => {
+      const normalized = normalizeSupplierName(rawName);
+      if (!normalized) return null;
+      const key = normalized.toUpperCase();
+      if (!vendorMap.has(key)) {
+        vendorMap.set(key, { name: normalized, count: 0 });
+      }
+      return vendorMap.get(key)!;
+    };
+
+    purchaseOrders.forEach((po) => ensureVendor(po.supplierName));
+    schedules.forEach((sch) => ensureVendor(sch.supplierName));
+    transactions.forEach((tx) => ensureVendor(tx.supplierName));
+
+    completedToday.forEach((tx) => {
+      const entry = ensureVendor(tx.supplierName);
+      if (entry) entry.count += 1;
+    });
+
+    return Array.from(vendorMap.entries())
+      .map(([key, val]) => ({ key, name: val.name, count: val.count }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  }, [purchaseOrders, schedules, transactions, completedToday]);
+
+  const filteredCycleCompleted = useMemo(() => {
+    if (cycleVendorFilter === 'ALL') return completedToday;
+    return completedToday.filter(
+      (tx) => normalizeSupplierName(tx.supplierName).toUpperCase() === cycleVendorFilter
+    );
+  }, [completedToday, cycleVendorFilter]);
+
+  const selectedCycleVendorLabel = useMemo(() => {
+    if (cycleVendorFilter === 'ALL') return '';
+    return (
+      registeredCycleVendors.find((v) => v.key === cycleVendorFilter)?.name || cycleVendorFilter
+    );
+  }, [cycleVendorFilter, registeredCycleVendors]);
+
   // Compute sub-process averages across completed transactions (QC-PA excluded from process duration)
   const subProcessAverages = useMemo(() => {
     const stageShortLabels = ['Gate In', 'Timbang In', 'Bongkar', 'Timbang Out', 'Gate Out'];
@@ -716,7 +759,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       issues: string[];
     };
 
-    if (completedToday.length === 0) {
+    if (filteredCycleCompleted.length === 0) {
       return {
         avgGateInToWeighIn: null as number | null,
         avgWeighInToUnloading: null as number | null,
@@ -750,7 +793,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     let maxTotalSec = 0;
     const anomalousTransactions: AnomalousItem[] = [];
 
-    completedToday.forEach((tx) => {
+    filteredCycleCompleted.forEach((tx) => {
       const { checkpoints, totalDuration } = getOperationalTimeline(tx);
       const cp1 = checkpoints[1];
       const cp2 = checkpoints[2];
@@ -798,8 +841,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         count4 += 1;
       }
 
-      if (tx.gateInTime && tx.gateOutTime) {
-        const totSec = totalDuration.totalSeconds || 0;
+      if (tx.gateInTime && tx.gateOutTime && (totalDuration.totalSeconds || 0) > 0) {
+        const totSec = totalDuration.totalSeconds;
         sumTotalSec += totSec;
         countTotal += 1;
         if (totSec < minTotalSec) minTotalSec = totSec;
@@ -818,7 +861,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       minTotalMinutes: countTotal > 0 && Number.isFinite(minTotalSec) ? Math.round(minTotalSec / 60) : null,
       maxTotalMinutes: countTotal > 0 ? Math.round(maxTotalSec / 60) : null,
       avgTotalCycleHours: Number((avgSecTotal / 3600).toFixed(2)),
-      count: completedToday.length,
+      count: countTotal,
       count1,
       count2,
       count3,
@@ -826,7 +869,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       anomalousCount: anomalousTransactions.length,
       anomalousTransactions,
     };
-  }, [completedToday, transactions, schedules]);
+  }, [filteredCycleCompleted, transactions, schedules]);
 
   // Base filter (status) before supplier dropdown filter
   const baseFilteredHistoryTrucks = useMemo(() => {
@@ -3091,6 +3134,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       <SupplierPerformanceChart
         transactions={transactions}
         purchaseOrders={purchaseOrders}
+        schedules={schedules}
+        selectedSupplierFilter={cycleVendorFilter}
+        onSupplierFilterChange={setCycleVendorFilter}
         onCreateBackdateTransaction={onCreateBackdateTransaction}
         defaultOperatorName={defaultOperatorName}
       />
@@ -3099,69 +3145,48 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* SECTION: RIWAYAT SISTEM INTEGRASI & BREAKDOWN WAKTU PROSES PER SUB-PROSES */}
       {/* ========================================================================= */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm space-y-5">
-        {/* Section Header */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-800">
-          <div>
-            <div className="flex items-center gap-2">
-              <History className="w-5 h-5 text-amber-600" />
-              <h3 className="text-base font-bold text-slate-900 tracking-wide uppercase">
-                RIWAYAT BONGKAR
-              </h3>
-            </div>
-            <p className="text-xs text-slate-600 mt-1">
-              Riwayat operasional & turnaround time armada dari Pos Security (Gate In) hingga selesai bongkar dan keluar gerbang, dilengkapi rincian durasi per sub-proses.
-            </p>
-          </div>
-
-          {/* Filter Controls */}
-          <div className="flex flex-wrap items-center gap-2">
-
-            <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
-              <button
-                type="button"
-                onClick={() => setHistoryFilter('ALL')}
-                className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                  historyFilter === 'ALL'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Semua ({transactions.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setHistoryFilter('COMPLETED')}
-                className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                  historyFilter === 'COMPLETED'
-                    ? 'bg-emerald-500 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Selesai Gerbang ({completedCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setHistoryFilter('IN_PROGRESS')}
-                className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                  historyFilter === 'IN_PROGRESS'
-                    ? 'bg-blue-500 text-slate-950 font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Sedang Proses ({activeTrucksInside.length})
-              </button>
-            </div>
-          </div>
-        </div>
-
         {/* Benchmark / Rata-Rata Durasi Tiap Sub-Proses (Tanpa QC-PA) */}
         <div className="bg-slate-950/70 border border-slate-800/90 rounded-xl p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <span className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5" />
               Rata-Rata Waktu Siklus Operasional (Gate In s.d. Gate Out · Diluar QC-PA)
             </span>
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-mono-num">
+              {registeredCycleVendors.length > 0 && (
+                <div className="flex items-center gap-1.5 font-sans">
+                  <div className="relative flex items-center">
+                    <Building2 className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 pointer-events-none" />
+                    <select
+                      aria-label="Pilih Vendor Terdaftar untuk Rata-Rata Waktu Bongkar"
+                      value={cycleVendorFilter}
+                      onChange={(e) => setCycleVendorFilter(e.target.value)}
+                      className="appearance-none bg-white border border-slate-300 hover:border-amber-500 focus:border-amber-500 focus:outline-none rounded-lg pl-8 pr-7 py-1 text-[11px] font-semibold text-slate-800 shadow-2xs cursor-pointer max-w-[260px]"
+                    >
+                      <option value="ALL">
+                        Semua Vendor ({completedToday.length} Armada)
+                      </option>
+                      {registeredCycleVendors.map((vendor) => (
+                        <option key={vendor.key} value={vendor.key}>
+                          {vendor.name} ({vendor.count} Armada)
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2 pointer-events-none" />
+                  </div>
+                  {cycleVendorFilter !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setCycleVendorFilter('ALL')}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 transition-colors cursor-pointer"
+                      title="Reset filter vendor ke semua vendor"
+                    >
+                      <X className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
+                  )}
+                </div>
+              )}
               {subProcessAverages.minTotalMinutes !== null && subProcessAverages.maxTotalMinutes !== null && (
                 <span className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700">
                   Rentang: <strong className="text-slate-900">{formatMinutesBadge(subProcessAverages.minTotalMinutes)}</strong> – <strong className="text-amber-800">{formatMinutesBadge(subProcessAverages.maxTotalMinutes)}</strong>
@@ -3180,10 +3205,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <div className="text-lg font-black text-amber-900 mt-0.5">
                 {formatMinutesBadge(subProcessAverages.avgTotalCycleMinutes)}
               </div>
-              <span className="text-[10px] text-amber-900/90 font-sans">
+              <span className="text-[10px] text-amber-900/90 font-sans block truncate" title={selectedCycleVendorLabel || 'Semua Vendor'}>
                 {subProcessAverages.avgTotalCycleMinutes !== null
-                  ? `Rata-rata ${subProcessAverages.avgTotalCycleMinutes} Menit`
-                  : 'Rata-rata siklus'}
+                  ? `Rata-rata ${subProcessAverages.avgTotalCycleMinutes} Menit${selectedCycleVendorLabel ? ` · ${selectedCycleVendorLabel}` : ''}`
+                  : selectedCycleVendorLabel
+                    ? `Belum ada sampel (${selectedCycleVendorLabel})`
+                    : 'Rata-rata siklus'}
               </span>
             </div>
 
@@ -3223,6 +3250,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               <span className="text-[10px] text-slate-500 font-sans">Timbang Out ➔ Gate Out</span>
             </div>
           </div>
+
+          <CycleDurationParetoChart
+            transactions={filteredCycleCompleted}
+            allTransactions={transactions}
+            schedules={schedules}
+            selectedVendorLabel={selectedCycleVendorLabel}
+            isOpen={isCycleParetoOpen}
+            onToggleOpen={() => setIsCycleParetoOpen((prev) => !prev)}
+            onSelectTransaction={(tx) => setSelectedTimelineTx(tx)}
+          />
 
           {subProcessAverages.anomalousCount > 0 && (
             <div className="rounded-lg bg-amber-50 border border-amber-300 overflow-hidden">

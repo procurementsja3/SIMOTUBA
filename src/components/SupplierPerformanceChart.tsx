@@ -11,8 +11,9 @@ import {
   FileText,
   PlusCircle,
 } from 'lucide-react';
-import { CoalTransaction, PurchaseOrder } from '../types/coal';
+import { ArrivalSchedule, CoalTransaction, PurchaseOrder } from '../types/coal';
 import { getOperationalTimeline } from '../utils/timeUtils';
+import { normalizeSupplierName } from '../utils/supplierUtils';
 import { buildWeeklySupplierBreakdown } from '../utils/weeklySupplierPdfUtils';
 import { WeeklySupplierBreakdownModal } from './WeeklySupplierBreakdownModal';
 import { BackdateRitShortcutModal } from './BackdateRitShortcutModal';
@@ -20,6 +21,9 @@ import { BackdateRitShortcutModal } from './BackdateRitShortcutModal';
 interface SupplierPerformanceChartProps {
   transactions: CoalTransaction[];
   purchaseOrders: PurchaseOrder[];
+  schedules?: ArrivalSchedule[];
+  selectedSupplierFilter?: string;
+  onSupplierFilterChange?: (supplierFilter: string) => void;
   onCreateBackdateTransaction?: (tx: CoalTransaction) => Promise<void> | void;
   defaultOperatorName?: string;
 }
@@ -202,12 +206,16 @@ const formatDurationLong = (seconds: number): string => {
 export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> = ({
   transactions,
   purchaseOrders,
+  schedules = [],
+  selectedSupplierFilter,
+  onSupplierFilterChange,
   onCreateBackdateTransaction,
   defaultOperatorName,
 }) => {
   const [chartMode, setChartMode] = useState<ChartMode>('AVG_DELIVERY');
   const [periodType, setPeriodType] = useState<PeriodGranularity>('MINGGUAN');
-  const [supplierFilter, setSupplierFilter] = useState<string>('ALL');
+  const [internalSupplierFilter, setInternalSupplierFilter] = useState<string>('ALL');
+  const [isSupplierTableOpen, setIsSupplierTableOpen] = useState<boolean>(false);
   const [expandedSuppliers, setExpandedSuppliers] = useState<Record<string, boolean>>({});
   const [pdfModalState, setPdfModalState] = useState<{
     supplier: string;
@@ -216,6 +224,22 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
   const [backdateModalState, setBackdateModalState] = useState<{
     supplierName?: string;
   } | null>(null);
+
+  const rawSupplierFilter =
+    selectedSupplierFilter !== undefined ? selectedSupplierFilter : internalSupplierFilter;
+  const supplierFilter =
+    !rawSupplierFilter || rawSupplierFilter === 'ALL'
+      ? 'ALL'
+      : normalizeSupplierName(rawSupplierFilter).toUpperCase();
+
+  const setSupplierFilter = (value: string) => {
+    const nextValue =
+      !value || value === 'ALL' ? 'ALL' : normalizeSupplierName(value).toUpperCase();
+    setInternalSupplierFilter(nextValue);
+    if (onSupplierFilterChange) {
+      onSupplierFilterChange(nextValue);
+    }
+  };
 
   const weeklyBreakdownBySupplier = useMemo(() => {
     const report = buildWeeklySupplierBreakdown(transactions, purchaseOrders);
@@ -234,20 +258,36 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
   };
 
   const registeredSuppliers = useMemo(() => {
-    const set = new Set<string>();
-    purchaseOrders.forEach((po) => {
-      if (po.supplierName?.trim()) set.add(po.supplierName.trim());
-    });
-    transactions.forEach((tx) => {
-      if (tx.supplierName?.trim()) set.add(tx.supplierName.trim());
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id-ID'));
-  }, [purchaseOrders, transactions]);
+    const map = new Map<string, string>();
+    const ensureSupplier = (raw?: string | null) => {
+      const normalized = normalizeSupplierName(raw);
+      if (!normalized) return;
+      const key = normalized.toUpperCase();
+      if (!map.has(key)) {
+        map.set(key, normalized);
+      }
+    };
+    purchaseOrders.forEach((po) => ensureSupplier(po.supplierName));
+    schedules.forEach((sch) => ensureSupplier(sch.supplierName));
+    transactions.forEach((tx) => ensureSupplier(tx.supplierName));
+
+    return Array.from(map.entries())
+      .map(([key, name]) => ({ key, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
+  }, [purchaseOrders, schedules, transactions]);
+
+  const activeSupplierDisplayName = useMemo(() => {
+    if (supplierFilter === 'ALL') return '';
+    return (
+      registeredSuppliers.find((sup) => sup.key === supplierFilter)?.name || supplierFilter
+    );
+  }, [registeredSuppliers, supplierFilter]);
 
   const scopedTransactions = useMemo(() => {
     if (supplierFilter === 'ALL') return transactions;
-    const target = supplierFilter.trim().toLowerCase();
-    return transactions.filter((tx) => (tx.supplierName || '').trim().toLowerCase() === target);
+    return transactions.filter(
+      (tx) => normalizeSupplierName(tx.supplierName).toUpperCase() === supplierFilter
+    );
   }, [transactions, supplierFilter]);
 
   // =========================================================================
@@ -284,7 +324,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
 
       const meta = getPeriodBucketMeta(dt, periodType);
       const dayKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-      const rawSupplier = (tx.supplierName || 'Tanpa Nama Supplier').trim();
+      const rawSupplier = normalizeSupplierName(tx.supplierName) || 'Tanpa Nama Supplier';
       const supKey = rawSupplier.toLowerCase();
 
       if (!map.has(meta.key)) {
@@ -373,7 +413,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
 
       const meta = getPeriodBucketMeta(dt, periodType);
       const dayKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-      const rawSupplier = (tx.supplierName || 'Tanpa Nama Supplier').trim();
+      const rawSupplier = normalizeSupplierName(tx.supplierName) || 'Tanpa Nama Supplier';
       const supKey = rawSupplier.toLowerCase();
 
       if (!map.has(supKey)) {
@@ -444,10 +484,10 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
         label: string;
         shortLabel: string;
         durationsSec: number[];
-        weighInMins: number[];
-        unloadingMins: number[];
-        weighOutMins: number[];
-        gateOutMins: number[];
+        weighInSecs: number[];
+        unloadingSecs: number[];
+        weighOutSecs: number[];
+        gateOutSecs: number[];
         supplierMap: Map<
           string,
           {
@@ -460,9 +500,9 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
 
     scopedTransactions.forEach((tx) => {
       if (tx.status === 'REJECTED') return;
-      // Fokus pada armada yang sudah memiliki durasi bongkar / selesai keluar gerbang
+      // Fokus pada armada yang sudah selesai gerbang (Gate In s.d Gate Out)
       const isFinishedOrHasEnd = tx.status === 'COMPLETED' || Boolean(tx.gateOutTime);
-      if (!isFinishedOrHasEnd) return;
+      if (!isFinishedOrHasEnd || !tx.gateInTime || !tx.gateOutTime) return;
 
       const { checkpoints, totalDuration } = getOperationalTimeline(tx);
       if (!totalDuration || totalDuration.totalSeconds <= 0) return;
@@ -471,7 +511,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
       if (!dt) return;
 
       const meta = getPeriodBucketMeta(dt, periodType);
-      const rawSupplier = (tx.supplierName || 'Tanpa Nama Supplier').trim();
+      const rawSupplier = normalizeSupplierName(tx.supplierName) || 'Tanpa Nama Supplier';
       const supKey = rawSupplier.toLowerCase();
 
       if (!map.has(meta.key)) {
@@ -480,10 +520,10 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           label: meta.label,
           shortLabel: meta.shortLabel,
           durationsSec: [],
-          weighInMins: [],
-          unloadingMins: [],
-          weighOutMins: [],
-          gateOutMins: [],
+          weighInSecs: [],
+          unloadingSecs: [],
+          weighOutSecs: [],
+          gateOutSecs: [],
           supplierMap: new Map(),
         });
       }
@@ -499,17 +539,22 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
       }
       bucket.supplierMap.get(supKey)!.durationsSec.push(totalDuration.totalSeconds);
 
-      if (typeof checkpoints[1]?.durationMinutesFromPrevious === 'number') {
-        bucket.weighInMins.push(checkpoints[1].durationMinutesFromPrevious);
+      const cp1 = checkpoints[1];
+      const cp2 = checkpoints[2];
+      const cp3 = checkpoints[3];
+      const cp4 = checkpoints[4];
+
+      if (cp1?.status === 'COMPLETED' && cp1.hasDirectPrevious && !cp1.isInverted) {
+        bucket.weighInSecs.push(cp1.durationSecondsFromPrevious ?? (cp1.durationMinutesFromPrevious || 0) * 60);
       }
-      if (typeof checkpoints[2]?.durationMinutesFromPrevious === 'number') {
-        bucket.unloadingMins.push(checkpoints[2].durationMinutesFromPrevious);
+      if (cp2?.status === 'COMPLETED' && cp2.hasDirectPrevious && !cp2.isInverted) {
+        bucket.unloadingSecs.push(cp2.durationSecondsFromPrevious ?? (cp2.durationMinutesFromPrevious || 0) * 60);
       }
-      if (typeof checkpoints[3]?.durationMinutesFromPrevious === 'number') {
-        bucket.weighOutMins.push(checkpoints[3].durationMinutesFromPrevious);
+      if (cp3?.status === 'COMPLETED' && cp3.hasDirectPrevious && !cp3.isInverted) {
+        bucket.weighOutSecs.push(cp3.durationSecondsFromPrevious ?? (cp3.durationMinutesFromPrevious || 0) * 60);
       }
-      if (typeof checkpoints[4]?.durationMinutesFromPrevious === 'number') {
-        bucket.gateOutMins.push(checkpoints[4].durationMinutesFromPrevious);
+      if (cp4?.status === 'COMPLETED' && cp4.hasDirectPrevious && !cp4.isInverted) {
+        bucket.gateOutSecs.push(cp4.durationSecondsFromPrevious ?? (cp4.durationMinutesFromPrevious || 0) * 60);
       }
     });
 
@@ -542,10 +587,10 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           avgDurationSec,
           minDurationSec,
           maxDurationSec,
-          avgWeighInMin: Math.round(avgArr(item.weighInMins)),
-          avgUnloadingMin: Math.round(avgArr(item.unloadingMins)),
-          avgWeighOutMin: Math.round(avgArr(item.weighOutMins)),
-          avgGateOutMin: Math.round(avgArr(item.gateOutMins)),
+          avgWeighInMin: Math.round(avgArr(item.weighInSecs) / 60),
+          avgUnloadingMin: Math.round(avgArr(item.unloadingSecs) / 60),
+          avgWeighOutMin: Math.round(avgArr(item.weighOutSecs) / 60),
+          avgGateOutMin: Math.round(avgArr(item.gateOutSecs) / 60),
           isCurrent: false,
           suppliers,
         };
@@ -565,17 +610,17 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
         supplierName: string;
         periodMap: Map<string, string>;
         durationsSec: number[];
-        weighInMins: number[];
-        unloadingMins: number[];
-        weighOutMins: number[];
-        gateOutMins: number[];
+        weighInSecs: number[];
+        unloadingSecs: number[];
+        weighOutSecs: number[];
+        gateOutSecs: number[];
       }
     >();
 
     scopedTransactions.forEach((tx) => {
       if (tx.status === 'REJECTED') return;
       const isFinishedOrHasEnd = tx.status === 'COMPLETED' || Boolean(tx.gateOutTime);
-      if (!isFinishedOrHasEnd) return;
+      if (!isFinishedOrHasEnd || !tx.gateInTime || !tx.gateOutTime) return;
 
       const { checkpoints, totalDuration } = getOperationalTimeline(tx);
       if (!totalDuration || totalDuration.totalSeconds <= 0) return;
@@ -584,7 +629,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
       if (!dt) return;
 
       const meta = getPeriodBucketMeta(dt, periodType);
-      const rawSupplier = (tx.supplierName || 'Tanpa Nama Supplier').trim();
+      const rawSupplier = normalizeSupplierName(tx.supplierName) || 'Tanpa Nama Supplier';
       const supKey = rawSupplier.toLowerCase();
 
       if (!map.has(supKey)) {
@@ -592,10 +637,10 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           supplierName: rawSupplier,
           periodMap: new Map(),
           durationsSec: [],
-          weighInMins: [],
-          unloadingMins: [],
-          weighOutMins: [],
-          gateOutMins: [],
+          weighInSecs: [],
+          unloadingSecs: [],
+          weighOutSecs: [],
+          gateOutSecs: [],
         });
       }
 
@@ -603,17 +648,22 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
       entry.periodMap.set(meta.key, meta.shortLabel);
       entry.durationsSec.push(totalDuration.totalSeconds);
 
-      if (typeof checkpoints[1]?.durationMinutesFromPrevious === 'number') {
-        entry.weighInMins.push(checkpoints[1].durationMinutesFromPrevious);
+      const cp1 = checkpoints[1];
+      const cp2 = checkpoints[2];
+      const cp3 = checkpoints[3];
+      const cp4 = checkpoints[4];
+
+      if (cp1?.status === 'COMPLETED' && cp1.hasDirectPrevious && !cp1.isInverted) {
+        entry.weighInSecs.push(cp1.durationSecondsFromPrevious ?? (cp1.durationMinutesFromPrevious || 0) * 60);
       }
-      if (typeof checkpoints[2]?.durationMinutesFromPrevious === 'number') {
-        entry.unloadingMins.push(checkpoints[2].durationMinutesFromPrevious);
+      if (cp2?.status === 'COMPLETED' && cp2.hasDirectPrevious && !cp2.isInverted) {
+        entry.unloadingSecs.push(cp2.durationSecondsFromPrevious ?? (cp2.durationMinutesFromPrevious || 0) * 60);
       }
-      if (typeof checkpoints[3]?.durationMinutesFromPrevious === 'number') {
-        entry.weighOutMins.push(checkpoints[3].durationMinutesFromPrevious);
+      if (cp3?.status === 'COMPLETED' && cp3.hasDirectPrevious && !cp3.isInverted) {
+        entry.weighOutSecs.push(cp3.durationSecondsFromPrevious ?? (cp3.durationMinutesFromPrevious || 0) * 60);
       }
-      if (typeof checkpoints[4]?.durationMinutesFromPrevious === 'number') {
-        entry.gateOutMins.push(checkpoints[4].durationMinutesFromPrevious);
+      if (cp4?.status === 'COMPLETED' && cp4.hasDirectPrevious && !cp4.isInverted) {
+        entry.gateOutSecs.push(cp4.durationSecondsFromPrevious ?? (cp4.durationMinutesFromPrevious || 0) * 60);
       }
     });
 
@@ -634,10 +684,10 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           avgDurationSec: avgArr(item.durationsSec),
           minDurationSec: item.durationsSec.length > 0 ? Math.min(...item.durationsSec) : 0,
           maxDurationSec: item.durationsSec.length > 0 ? Math.max(...item.durationsSec) : 0,
-          avgWeighInMin: Math.round(avgArr(item.weighInMins)),
-          avgUnloadingMin: Math.round(avgArr(item.unloadingMins)),
-          avgWeighOutMin: Math.round(avgArr(item.weighOutMins)),
-          avgGateOutMin: Math.round(avgArr(item.gateOutMins)),
+          avgWeighInMin: Math.round(avgArr(item.weighInSecs) / 60),
+          avgUnloadingMin: Math.round(avgArr(item.unloadingSecs) / 60),
+          avgWeighOutMin: Math.round(avgArr(item.weighOutSecs) / 60),
+          avgGateOutMin: Math.round(avgArr(item.gateOutSecs) / 60),
         };
       })
       .sort((a, b) => b.completedCount - a.completedCount || a.avgDurationSec - b.avgDurationSec);
@@ -692,7 +742,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-900">
             <Building2 className="w-3 h-3 text-amber-600 shrink-0" />
             {supplierFilter !== 'ALL'
-              ? supplierFilter
+              ? activeSupplierDisplayName
               : `${chartMode === 'AVG_DELIVERY' ? deliveryBySupplier.length : timelineBySupplier.length} Supplier`}
           </span>
         </div>
@@ -762,8 +812,8 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
             >
               <option value="ALL">Semua Supplier ({registeredSuppliers.length})</option>
               {registeredSuppliers.map((sup) => (
-                <option key={sup} value={sup}>
-                  {sup}
+                <option key={sup.key} value={sup.key}>
+                  {sup.name}
                 </option>
               ))}
             </select>
@@ -991,15 +1041,22 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
             {/* Rincian Rata-Rata Pengiriman Per Supplier */}
             {deliveryBySupplier.length > 0 && (
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
-                <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-100/80 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div
+                  className={`px-3.5 py-2.5 bg-slate-100/80 flex flex-wrap items-center justify-between gap-2 ${
+                    isSupplierTableOpen ? 'border-b border-slate-200' : ''
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <Building2 className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     <span className="text-[11px] font-bold text-slate-900 uppercase tracking-wider">
                       Rincian Rata-Rata Pengiriman Per Supplier ({periodSuffixLabel})
                     </span>
+                    <span className="px-2 py-0.5 rounded-md bg-amber-100/90 border border-amber-300 text-[10px] font-mono-num font-bold text-amber-950">
+                      {deliveryBySupplier.length} Supplier
+                    </span>
                   </div>
-                  {supplierFilter !== 'ALL' && (
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {supplierFilter !== 'ALL' && (
                       <button
                         type="button"
                         onClick={() => setSupplierFilter('ALL')}
@@ -1007,9 +1064,23 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       >
                         Tampilkan Semua Supplier
                       </button>
-                    </div>
-                  )}
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setIsSupplierTableOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 border-slate-300 border-b-slate-400 bg-white hover:bg-amber-50 hover:border-amber-400 text-[11px] font-bold text-slate-800 transition-colors cursor-pointer shrink-0"
+                      aria-expanded={isSupplierTableOpen}
+                    >
+                      <span>{isSupplierTableOpen ? 'Sembunyikan Tabel' : 'Tampilkan Tabel'}</span>
+                      {isSupplierTableOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-amber-700" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-amber-700" />
+                      )}
+                    </button>
+                  </div>
                 </div>
+                {isSupplierTableOpen && (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
@@ -1028,7 +1099,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       {deliveryBySupplier.map((sup) => {
                         const isSelected =
                           supplierFilter !== 'ALL' &&
-                          supplierFilter.trim().toLowerCase() === sup.key;
+                          supplierFilter.toLowerCase() === sup.key;
                         const isExpanded = Boolean(expandedSuppliers[sup.key]);
                         const weeklyDetail = weeklyBreakdownBySupplier.get(sup.key);
                         return (
@@ -1320,6 +1391,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             )}
           </div>
@@ -1464,23 +1536,46 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
             {/* Rincian Rata-Rata Timeline Bongkar Per Supplier */}
             {timelineBySupplier.length > 0 && (
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
-                <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-100/80 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div
+                  className={`px-3.5 py-2.5 bg-slate-100/80 flex flex-wrap items-center justify-between gap-2 ${
+                    isSupplierTableOpen ? 'border-b border-slate-200' : ''
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <Building2 className="w-3.5 h-3.5 text-sky-700 shrink-0" />
                     <span className="text-[11px] font-bold text-slate-900 uppercase tracking-wider">
                       Rincian Rata-Rata Timeline Bongkar Per Supplier ({periodSuffixLabel})
                     </span>
+                    <span className="px-2 py-0.5 rounded-md bg-sky-100/90 border border-sky-300 text-[10px] font-mono-num font-bold text-sky-950">
+                      {timelineBySupplier.length} Supplier
+                    </span>
                   </div>
-                  {supplierFilter !== 'ALL' && (
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {supplierFilter !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setSupplierFilter('ALL')}
+                        className="text-[11px] font-bold text-sky-800 hover:text-sky-950 underline cursor-pointer"
+                      >
+                        Tampilkan Semua Supplier
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setSupplierFilter('ALL')}
-                      className="text-[11px] font-bold text-sky-800 hover:text-sky-950 underline cursor-pointer"
+                      onClick={() => setIsSupplierTableOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 border-slate-300 border-b-slate-400 bg-white hover:bg-sky-50 hover:border-sky-400 text-[11px] font-bold text-slate-800 transition-colors cursor-pointer shrink-0"
+                      aria-expanded={isSupplierTableOpen}
                     >
-                      Tampilkan Semua Supplier
+                      <span>{isSupplierTableOpen ? 'Sembunyikan Tabel' : 'Tampilkan Tabel'}</span>
+                      {isSupplierTableOpen ? (
+                        <ChevronUp className="w-3.5 h-3.5 text-sky-700" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5 text-sky-700" />
+                      )}
                     </button>
-                  )}
+                  </div>
                 </div>
+                {isSupplierTableOpen && (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
@@ -1497,7 +1592,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                       {timelineBySupplier.map((sup) => {
                         const isSelected =
                           supplierFilter !== 'ALL' &&
-                          supplierFilter.trim().toLowerCase() === sup.key;
+                          supplierFilter.toLowerCase() === sup.key;
                         return (
                           <tr
                             key={sup.key}
@@ -1540,6 +1635,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             )}
           </div>
@@ -1564,7 +1660,7 @@ export const SupplierPerformanceChart: React.FC<SupplierPerformanceChartProps> =
         <WeeklySupplierBreakdownModal
           transactions={transactions}
           purchaseOrders={purchaseOrders}
-          registeredSuppliers={registeredSuppliers}
+          registeredSuppliers={registeredSuppliers.map((sup) => sup.name)}
           initialSupplier={pdfModalState.supplier}
           initialWeekKey={pdfModalState.weekKey}
           onClose={() => setPdfModalState(null)}

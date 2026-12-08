@@ -290,10 +290,15 @@ tbody tr.row-eta-today td:first-child {
 }
 
 .coal-receiving-blue-header h4,
-.coal-receiving-blue-header span,
-.coal-receiving-blue-header strong,
-.coal-receiving-blue-header .coal-blue-header-text {
+.coal-receiving-blue-header .coal-blue-header-text,
+.coal-receiving-blue-header .coal-blue-header-text span,
+.coal-receiving-blue-header .coal-blue-header-text strong {
   color: #ffffff !important;
+}
+
+.coal-receiving-blue-header button.coal-blue-toggle-btn,
+.coal-receiving-blue-header button.coal-blue-toggle-btn span {
+  color: #000000 !important;
 }
 
 table.coal-receiving-blue-table {

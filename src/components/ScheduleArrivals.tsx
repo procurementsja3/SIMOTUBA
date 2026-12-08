@@ -37,6 +37,7 @@ import {
 } from '../utils/scheduleArrivalsPdfUtils';
 import { extractRitNumberFromText } from '../utils/ritUtils';
 import { normalizeRitRemarksFormat } from '../utils/scheduleSyncUtils';
+import { normalizeSupplierName } from '../utils/supplierUtils';
 import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
 import {
   getLocalTodayDateKey,
@@ -207,6 +208,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [detailSchedule, setDetailSchedule] = useState<ArrivalSchedule | null>(null);
   const [inputMode, setInputMode] = useState<'MULTI'>('MULTI');
   const [isPdfDropdownOpen, setIsPdfDropdownOpen] = useState(false);
+  const [pdfSelectedSupplier, setPdfSelectedSupplier] = useState<string>('ALL');
   const pdfDropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -699,26 +701,28 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
   // Daftar nama supplier terdaftar (dari Jadwal, PO, dan Transaksi) diurutkan alfabetis
   const registeredSupplierOptions = useMemo(() => {
-    const countMap = new Map<string, number>();
+    const map = new Map<string, { name: string; count: number }>();
 
-    purchaseOrders.forEach((po) => {
-      const name = (po.supplierName || '').trim();
-      if (name && !countMap.has(name)) countMap.set(name, 0);
-    });
-    transactions.forEach((tx) => {
-      const name = (tx.supplierName || '').trim();
-      if (name && !countMap.has(name)) countMap.set(name, 0);
-    });
+    const ensureSupplier = (rawName?: string | null) => {
+      const normalized = normalizeSupplierName(rawName);
+      if (!normalized) return null;
+      const key = normalized.toUpperCase();
+      if (!map.has(key)) {
+        map.set(key, { name: normalized, count: 0 });
+      }
+      return map.get(key)!;
+    };
+
+    purchaseOrders.forEach((po) => ensureSupplier(po.supplierName));
+    transactions.forEach((tx) => ensureSupplier(tx.supplierName));
     schedules.forEach((sch) => {
-      const name = (sch.supplierName || '').trim();
-      if (name) {
-        countMap.set(name, (countMap.get(name) || 0) + 1);
+      const entry = ensureSupplier(sch.supplierName);
+      if (entry) {
+        entry.count += 1;
       }
     });
 
-    return Array.from(countMap.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
   }, [schedules, purchaseOrders, transactions]);
 
   // Urutan Tanggal ETA: default 'desc' (tanggal ETA paling akhir/terbaru di posisi atas)
@@ -1041,30 +1045,78 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const pdfExportBaseSchedules = schedules
     .filter((sch) => {
       const eff = getEffectiveScheduleStatus(sch);
-      if (eff !== 'ON_WAY' && eff !== 'COMPLETED') return false;
+      if (eff !== 'SCHEDULED' && eff !== 'ON_WAY' && eff !== 'COMPLETED') return false;
       return matchesNonStatusColumnFilters(sch);
     })
     .sort(compareSchedulesChronologically);
 
-  const pdfOnProgressSchedules = pdfExportBaseSchedules.filter(
+  const pdfAllStatusTotalCount = pdfExportBaseSchedules.length;
+
+  const pdfRegisteredSuppliers = (() => {
+    const map = new Map<
+      string,
+      {
+        supplierName: string;
+        waitProgressCount: number;
+        onProgressCount: number;
+        completedCount: number;
+        totalCount: number;
+      }
+    >();
+
+    const ensureVendor = (rawName?: string | null) => {
+      const normalized = normalizeSupplierName(rawName) || 'Vendor Tidak Diketahui';
+      const key = normalized.toUpperCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          supplierName: normalized,
+          waitProgressCount: 0,
+          onProgressCount: 0,
+          completedCount: 0,
+          totalCount: 0,
+        });
+      }
+      return map.get(key)!;
+    };
+
+    registeredSupplierOptions.forEach((opt) => ensureVendor(opt.name));
+
+    pdfExportBaseSchedules.forEach((sch) => {
+      const entry = ensureVendor(sch.supplierName);
+      const eff = getEffectiveScheduleStatus(sch);
+      entry.totalCount += 1;
+      if (eff === 'SCHEDULED') {
+        entry.waitProgressCount += 1;
+      } else if (eff === 'ON_WAY') {
+        entry.onProgressCount += 1;
+      } else if (eff === 'COMPLETED') {
+        entry.completedCount += 1;
+      }
+    });
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.supplierName.localeCompare(b.supplierName, 'id-ID')
+    );
+  })();
+
+  const pdfScopedSchedules =
+    pdfSelectedSupplier === 'ALL'
+      ? pdfExportBaseSchedules
+      : pdfExportBaseSchedules.filter((sch) => {
+          const sup = normalizeSupplierName(sch.supplierName) || 'Vendor Tidak Diketahui';
+          return sup.toUpperCase() === pdfSelectedSupplier.toUpperCase();
+        });
+
+  const pdfWaitProgressCount = pdfScopedSchedules.filter(
+    (s) => getEffectiveScheduleStatus(s) === 'SCHEDULED'
+  ).length;
+  const pdfOnProgressCount = pdfScopedSchedules.filter(
     (s) => getEffectiveScheduleStatus(s) === 'ON_WAY'
-  );
-  const pdfOnProgressCount = pdfOnProgressSchedules.length;
-  const pdfCompletedCount = pdfExportBaseSchedules.filter(
+  ).length;
+  const pdfCompletedCount = pdfScopedSchedules.filter(
     (s) => getEffectiveScheduleStatus(s) === 'COMPLETED'
   ).length;
-  const pdfCombinedCount = pdfOnProgressCount + pdfCompletedCount;
-
-  const pdfOnProgressByVendor = (() => {
-    const map = new Map<string, number>();
-    pdfOnProgressSchedules.forEach((sch) => {
-      const sup = (sch.supplierName || 'Vendor Tidak Diketahui').trim();
-      map.set(sup, (map.get(sup) || 0) + 1);
-    });
-    return Array.from(map.entries())
-      .map(([supplierName, count]) => ({ supplierName, count }))
-      .sort((a, b) => a.supplierName.localeCompare(b.supplierName, 'id-ID'));
-  })();
+  const pdfCombinedCount = pdfWaitProgressCount + pdfOnProgressCount + pdfCompletedCount;
 
   const pdfSchedulesByWeek = (() => {
     const map = new Map<
@@ -1076,12 +1128,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
         rangeShort: string;
         fullLabel: string;
         count: number;
+        waitProgressCount: number;
         onProgressCount: number;
         completedCount: number;
       }
     >();
 
-    pdfExportBaseSchedules.forEach((sch) => {
+    pdfScopedSchedules.forEach((sch) => {
       const info = getScheduleWeekMeta(sch.etaDateTime);
       if (!info) return;
       const eff = getEffectiveScheduleStatus(sch);
@@ -1092,14 +1145,17 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
         rangeShort: info.rangeShort,
         fullLabel: info.fullLabel,
         count: 0,
+        waitProgressCount: 0,
         onProgressCount: 0,
         completedCount: 0,
       };
       existing.count += 1;
       if (eff === 'COMPLETED') {
         existing.completedCount += 1;
-      } else {
+      } else if (eff === 'ON_WAY') {
         existing.onProgressCount += 1;
+      } else {
+        existing.waitProgressCount += 1;
       }
       map.set(info.weekKey, existing);
     });
@@ -1116,18 +1172,27 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       groupByWeek?: boolean;
     }
   ) => {
+    const effectiveVendorName =
+      vendorName !== undefined
+        ? vendorName
+        : pdfSelectedSupplier !== 'ALL'
+          ? pdfSelectedSupplier
+          : undefined;
+
     const targetList = pdfExportBaseSchedules.filter((sch) => {
       const eff = getEffectiveScheduleStatus(sch);
       const matchesScope =
-        scope === 'ON_WAY'
-          ? eff === 'ON_WAY'
-          : scope === 'COMPLETED'
-            ? eff === 'COMPLETED'
-            : eff === 'ON_WAY' || eff === 'COMPLETED';
+        scope === 'WAIT_PROGRESS'
+          ? eff === 'SCHEDULED'
+          : scope === 'ON_WAY'
+            ? eff === 'ON_WAY'
+            : scope === 'COMPLETED'
+              ? eff === 'COMPLETED'
+              : eff === 'SCHEDULED' || eff === 'ON_WAY' || eff === 'COMPLETED';
       if (!matchesScope) return false;
-      if (vendorName) {
-        const sup = (sch.supplierName || 'Vendor Tidak Diketahui').trim();
-        if (sup.toLowerCase() !== vendorName.trim().toLowerCase()) return false;
+      if (effectiveVendorName) {
+        const sup = normalizeSupplierName(sch.supplierName) || 'Vendor Tidak Diketahui';
+        if (sup.toUpperCase() !== effectiveVendorName.trim().toUpperCase()) return false;
       }
       if (weeklyOptions?.weekKey) {
         const info = getScheduleWeekMeta(sch.etaDateTime);
@@ -1146,7 +1211,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     });
 
     const items: SchedulePdfItem[] = targetList.map((sch) => {
-      const eff = getEffectiveScheduleStatus(sch) === 'COMPLETED' ? 'COMPLETED' : 'ON_WAY';
+      const rawEff = getEffectiveScheduleStatus(sch);
+      const eff: SchedulePdfItem['effectiveStatus'] =
+        rawEff === 'COMPLETED'
+          ? 'COMPLETED'
+          : rawEff === 'ON_WAY'
+            ? 'ON_WAY'
+            : 'WAIT_PROGRESS';
       const seqInfo = poSequenceMap.get(sch.id);
       const poAll = poGroups.get(sch.poId) || [sch];
       const poIdx = poAll.findIndex((s) => s.id === sch.id);
@@ -1167,7 +1238,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     });
 
     const filterParts: string[] = [];
-    if (colSearchSupplier && !vendorName) filterParts.push(`Supplier: ${colSearchSupplier}`);
+    if (colSearchSupplier && !effectiveVendorName) filterParts.push(`Supplier: ${colSearchSupplier}`);
     if (colSearchPo) filterParts.push(`PO: ${colSearchPo}`);
     if (colSearchEta) filterParts.push(`ETA: ${colSearchEta}`);
     if (colSearchWeek) filterParts.push(`Week: ${colSearchWeek}`);
@@ -1177,7 +1248,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     exportScheduleArrivalsPdf({
       scope,
       items,
-      vendorName,
+      vendorName: effectiveVendorName,
       weekKey: weeklyOptions?.weekKey,
       weekLabel: weeklyOptions?.weekLabel,
       groupByWeek: weeklyOptions?.groupByWeek,
@@ -1978,19 +2049,19 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
           <div className="relative" ref={pdfDropdownRef}>
             <button
               type="button"
-              disabled={pdfCombinedCount === 0}
+              disabled={pdfAllStatusTotalCount === 0}
               onClick={() => setIsPdfDropdownOpen((prev) => !prev)}
               aria-expanded={isPdfDropdownOpen}
               aria-haspopup="menu"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
-                pdfCombinedCount > 0
+                pdfAllStatusTotalCount > 0
                   ? 'bg-[#D7BCA0] hover:bg-[#C9A886] border-[#A67C52] text-[#2B170E] cursor-pointer shadow-2xs'
                   : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
               }`}
               title={
-                pdfCombinedCount > 0
-                  ? 'Pilih format rekap PDF jadwal pengiriman (On Progress / Selesai)'
-                  : 'Tidak ada data jadwal On Progress maupun Selesai'
+                pdfAllStatusTotalCount > 0
+                  ? 'Pilih format rekap PDF jadwal pengiriman (Wait Progress, On Progress, Selesai, & Per Supplier)'
+                  : 'Tidak ada data jadwal Wait Progress, On Progress, maupun Selesai'
               }
             >
               <FileDown className="w-3.5 h-3.5 shrink-0" />
@@ -2002,14 +2073,78 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
               />
             </button>
 
-            {isPdfDropdownOpen && pdfCombinedCount > 0 && (
+            {isPdfDropdownOpen && pdfAllStatusTotalCount > 0 && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-80 rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-1.5 z-40 space-y-1"
+                className="absolute right-0 mt-1.5 w-[340px] sm:w-[370px] max-h-[82vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-2 z-40 space-y-1.5"
               >
-                <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 mb-1">
-                  Pilih Data Rekap PDF
+                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 flex items-center justify-between">
+                  <span>Pilih Data Rekap PDF</span>
+                  {pdfSelectedSupplier !== 'ALL' && (
+                    <button
+                      type="button"
+                      onClick={() => setPdfSelectedSupplier('ALL')}
+                      className="text-[10px] font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer normal-case"
+                    >
+                      Reset Supplier
+                    </button>
+                  )}
                 </div>
+
+                {/* Filter Cakupan Supplier Terdaftar untuk Semua Model Download */}
+                {pdfRegisteredSuppliers.length > 0 && (
+                  <div className="px-1 py-1 space-y-1">
+                    <label
+                      htmlFor="pdf-registered-supplier-select"
+                      className="text-[10px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5"
+                    >
+                      <Building2 className="w-3 h-3 text-amber-600 shrink-0" />
+                      <span>Filter Supplier Terdaftar:</span>
+                    </label>
+                    <select
+                      id="pdf-registered-supplier-select"
+                      value={pdfSelectedSupplier}
+                      onChange={(e) => setPdfSelectedSupplier(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:border-amber-400 focus:border-amber-500 focus:bg-white focus:outline-none text-[11px] font-semibold text-slate-900 cursor-pointer"
+                    >
+                      <option value="ALL">
+                        Semua Supplier Terdaftar ({pdfRegisteredSuppliers.length} Supplier · {pdfAllStatusTotalCount} Jadwal)
+                      </option>
+                      {pdfRegisteredSuppliers.map((vendor) => (
+                        <option key={vendor.supplierName} value={vendor.supplierName}>
+                          {vendor.supplierName} ({vendor.totalCount} Jadwal)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Opsi Status Lengkap: Wait Progress, On Progress, Selesai, & Gabungan */}
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={pdfWaitProgressCount === 0}
+                  onClick={() => {
+                    handleDownloadSchedulePdf('WAIT_PROGRESS');
+                    setIsPdfDropdownOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    pdfWaitProgressCount > 0
+                      ? 'bg-amber-50/70 hover:bg-amber-100 text-amber-900 border border-amber-200 cursor-pointer'
+                      : 'bg-slate-50 text-slate-400 border border-transparent cursor-not-allowed'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      PDF Wait Progress{pdfSelectedSupplier !== 'ALL' ? ` (${pdfSelectedSupplier})` : ''}
+                    </span>
+                  </span>
+                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-white/80 border border-amber-200/80 shrink-0">
+                    {pdfWaitProgressCount}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   role="menuitem"
@@ -2024,45 +2159,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       : 'bg-slate-50 text-slate-400 border border-transparent cursor-not-allowed'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex items-center gap-2 min-w-0">
                     <FileDown className="w-3.5 h-3.5 shrink-0" />
-                    <span>PDF On Progress (Semua)</span>
+                    <span className="truncate">
+                      PDF On Progress{pdfSelectedSupplier !== 'ALL' ? ` (${pdfSelectedSupplier})` : ''}
+                    </span>
                   </span>
-                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-white/80 border border-sky-200/80">
+                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-white/80 border border-sky-200/80 shrink-0">
                     {pdfOnProgressCount}
                   </span>
                 </button>
-
-                {pdfOnProgressByVendor.length > 0 && (
-                  <div className="pl-2 pr-0.5 py-1 space-y-1 border-l-2 border-sky-200 ml-2">
-                    <div className="px-1.5 text-[9.5px] font-bold uppercase tracking-wider text-sky-700">
-                      On Progress Per Vendor
-                    </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1 pr-0.5">
-                      {pdfOnProgressByVendor.map((vendor) => (
-                        <button
-                          key={vendor.supplierName}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            handleDownloadSchedulePdf('ON_WAY', vendor.supplierName);
-                            setIsPdfDropdownOpen(false);
-                          }}
-                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[11px] font-semibold bg-white hover:bg-sky-50 text-slate-800 hover:text-sky-950 border border-slate-200 hover:border-sky-300 transition-colors cursor-pointer text-left"
-                          title={`Download PDF On Progress khusus ${vendor.supplierName}`}
-                        >
-                          <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <Building2 className="w-3 h-3 text-sky-600 shrink-0" />
-                            <span className="truncate">{vendor.supplierName}</span>
-                          </span>
-                          <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 shrink-0">
-                            {vendor.count}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
 
                 <button
                   type="button"
@@ -2078,11 +2184,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       : 'bg-slate-50 text-slate-400 border border-transparent cursor-not-allowed'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex items-center gap-2 min-w-0">
                     <FileDown className="w-3.5 h-3.5 shrink-0" />
-                    <span>PDF Selesai</span>
+                    <span className="truncate">
+                      PDF Selesai{pdfSelectedSupplier !== 'ALL' ? ` (${pdfSelectedSupplier})` : ''}
+                    </span>
                   </span>
-                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-white/80 border border-emerald-200/80">
+                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-white/80 border border-emerald-200/80 shrink-0">
                     {pdfCompletedCount}
                   </span>
                 </button>
@@ -2092,27 +2200,29 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   role="menuitem"
                   disabled={pdfCombinedCount === 0}
                   onClick={() => {
-                    handleDownloadSchedulePdf('ON_WAY_AND_COMPLETED');
+                    handleDownloadSchedulePdf('ALL_STATUS');
                     setIsPdfDropdownOpen(false);
                   }}
                   className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-bold transition-colors ${
                     pdfCombinedCount > 0
-                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-300 cursor-pointer'
+                      ? 'bg-slate-900 hover:bg-slate-800 text-white border border-slate-900 cursor-pointer'
                       : 'bg-slate-50 text-slate-400 border border-transparent cursor-not-allowed'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2">
-                    <FileText className="w-3.5 h-3.5 shrink-0 text-amber-700" />
-                    <span>PDF On Progress &amp; Selesai</span>
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <FileText className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                    <span className="truncate">
+                      PDF Semua (Wait + On + Selesai)
+                    </span>
                   </span>
-                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/60 text-amber-950">
+                  <span className="font-mono-num text-[11px] px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 font-extrabold shrink-0">
                     {pdfCombinedCount}
                   </span>
                 </button>
 
                 {pdfSchedulesByWeek.length > 0 && (
                   <div className="pt-1.5 mt-1 border-t border-slate-200 space-y-1.5">
-                    <div className="px-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                    <div className="px-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-600">
                       <span className="inline-flex items-center gap-1.5">
                         <Calendar className="w-3 h-3 text-amber-600" />
                         <span>Download Jadwal Per Week</span>
@@ -2126,58 +2236,64 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                       type="button"
                       role="menuitem"
                       onClick={() => {
-                        handleDownloadSchedulePdf('ON_WAY_AND_COMPLETED', undefined, {
+                        handleDownloadSchedulePdf('ALL_STATUS', undefined, {
                           groupByWeek: true,
                         });
                         setIsPdfDropdownOpen(false);
                       }}
                       className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-50 hover:bg-amber-50 text-slate-800 hover:text-amber-950 border border-slate-200 hover:border-amber-300 transition-colors cursor-pointer"
                     >
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
                         <FileDown className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                        <span>PDF Rekap Semua Per Week</span>
+                        <span className="truncate">
+                          PDF Rekap Semua Per Week{pdfSelectedSupplier !== 'ALL' ? ` (${pdfSelectedSupplier})` : ''}
+                        </span>
                       </span>
-                      <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                      <span className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 shrink-0">
                         {pdfCombinedCount}
                       </span>
                     </button>
 
-                    <div className="pl-2 pr-0.5 py-0.5 space-y-1 border-l-2 border-amber-200 ml-2 max-h-44 overflow-y-auto">
-                      {pdfSchedulesByWeek.map((wk) => (
-                        <button
-                          key={wk.weekKey}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            handleDownloadSchedulePdf('ON_WAY_AND_COMPLETED', undefined, {
-                              weekKey: wk.weekKey,
-                              weekLabel: wk.fullLabel,
-                            });
-                            setIsPdfDropdownOpen(false);
-                          }}
-                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[11px] font-semibold bg-white hover:bg-amber-50 text-slate-800 hover:text-amber-950 border border-slate-200 hover:border-amber-300 transition-colors cursor-pointer text-left"
-                          title={`Download PDF jadwal khusus ${wk.fullLabel}`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono-num font-bold text-amber-800">
-                                W-{wk.weekNumber}
-                              </span>
-                              <span className="text-[10.5px] text-slate-600 font-mono-num truncate">
-                                ({wk.rangeShort})
-                              </span>
+                    <div className="pl-2 pr-0.5 py-0.5 space-y-1 border-l-2 border-amber-200 ml-1.5 max-h-44 overflow-y-auto">
+                      {pdfSchedulesByWeek.map((wk) => {
+                        const wkStatusParts: string[] = [];
+                        if (wk.waitProgressCount > 0) wkStatusParts.push(`${wk.waitProgressCount} Wait Progress`);
+                        if (wk.onProgressCount > 0) wkStatusParts.push(`${wk.onProgressCount} On Progress`);
+                        if (wk.completedCount > 0) wkStatusParts.push(`${wk.completedCount} Selesai`);
+                        return (
+                          <button
+                            key={wk.weekKey}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              handleDownloadSchedulePdf('ALL_STATUS', undefined, {
+                                weekKey: wk.weekKey,
+                                weekLabel: wk.fullLabel,
+                              });
+                              setIsPdfDropdownOpen(false);
+                            }}
+                            className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[11px] font-semibold bg-white hover:bg-amber-50 text-slate-800 hover:text-amber-950 border border-slate-200 hover:border-amber-300 transition-colors cursor-pointer text-left"
+                            title={`Download PDF jadwal khusus ${wk.fullLabel}`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono-num font-bold text-amber-800">
+                                  W-{wk.weekNumber}
+                                </span>
+                                <span className="text-[10.5px] text-slate-600 font-mono-num truncate">
+                                  ({wk.rangeShort})
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 font-normal">
+                                {wkStatusParts.join(' · ')}
+                              </div>
                             </div>
-                            <div className="text-[10px] text-slate-500 font-normal">
-                              {wk.onProgressCount > 0 && `${wk.onProgressCount} On Progress`}
-                              {wk.onProgressCount > 0 && wk.completedCount > 0 && ' · '}
-                              {wk.completedCount > 0 && `${wk.completedCount} Selesai`}
-                            </div>
-                          </div>
-                          <span className="font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 shrink-0">
-                            {wk.count}
-                          </span>
-                        </button>
-                      ))}
+                            <span className="font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 shrink-0">
+                              {wk.count}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
