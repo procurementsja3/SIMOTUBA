@@ -303,6 +303,7 @@ export interface StockVsUsagePoint {
   dateKey: string;
   shortLabel: string;
   fullLabel: string;
+  openingStockTons: number;
   incomingTons: number;
   usageTons: number;
   adjustmentTons?: number;
@@ -541,6 +542,7 @@ export function buildStockVsUsageSeries(
   // Compute exact cumulative stock balance across the full timeline
   let runningBalanceKg = 0;
   const dailyRecords = fullTimelineKeys.map((dateKey) => {
+    const openingBalanceKg = runningBalanceKg;
     const inKg = incomingByDateKg.get(dateKey) || 0;
     const outKg = usageByDateKg.get(dateKey) || 0;
     const adjKg = adjustmentByDateKg.get(dateKey) || 0;
@@ -561,6 +563,7 @@ export function buildStockVsUsageSeries(
 
     const toNonNegativeStockTons = (kg: number): number =>
       Math.max(0, Number((kg / 1000).toFixed(2)));
+    const openingStockTons = toNonNegativeStockTons(openingBalanceKg);
     const stockBalanceTons = toNonNegativeStockTons(runningBalanceKg);
     return {
       dateKey,
@@ -568,11 +571,13 @@ export function buildStockVsUsageSeries(
       inKg,
       outKg,
       adjKg,
+      openingBalanceKg,
       closingBalanceKg: runningBalanceKg,
       point: {
         dateKey,
         shortLabel,
         fullLabel,
+        openingStockTons,
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
         adjustmentTons: Number((adjKg / 1000).toFixed(2)),
@@ -605,10 +610,12 @@ export function buildStockVsUsageSeries(
     const cursor = new Date(startDateDaily);
     while (cursor <= latestDate) {
       const key = formatLocalYmd(cursor);
+      const openingKg = runningKg;
       const inKg = incomingByDateKg.get(key) || 0;
       const outKg = usageByDateKg.get(key) || 0;
       const adjKg = adjustmentByDateKg.get(key) || 0;
       runningKg += inKg - outKg - adjKg;
+      const openingStockTons = Math.max(0, Number((openingKg / 1000).toFixed(2)));
       const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
       dailyPoints.push({
         dateKey: key,
@@ -619,6 +626,7 @@ export function buildStockVsUsageSeries(
           month: 'short',
           year: 'numeric',
         }),
+        openingStockTons,
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
         adjustmentTons: Number((adjKg / 1000).toFixed(2)),
@@ -668,10 +676,12 @@ export function buildStockVsUsageSeries(
       const cursor = new Date(startDate1M);
       while (cursor <= latestDate) {
         const key = formatLocalYmd(cursor);
+        const openingKg = runningKg;
         const inKg = incomingByDateKg.get(key) || 0;
         const outKg = usageByDateKg.get(key) || 0;
         const adjKg = adjustmentByDateKg.get(key) || 0;
         runningKg += inKg - outKg - adjKg;
+        const openingStockTons = Math.max(0, Number((openingKg / 1000).toFixed(2)));
         const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
         points1M.push({
           dateKey: key,
@@ -682,6 +692,7 @@ export function buildStockVsUsageSeries(
             month: 'short',
             year: 'numeric',
           }),
+          openingStockTons,
           incomingTons: Number((inKg / 1000).toFixed(2)),
           usageTons: Number((outKg / 1000).toFixed(2)),
           adjustmentTons: Number((adjKg / 1000).toFixed(2)),
@@ -739,15 +750,18 @@ export function buildStockVsUsageSeries(
     for (let i = 0; i < monthCount; i++) {
       const mDate = new Date(startMonthDate.getFullYear(), startMonthDate.getMonth() + i, 1);
       const mKey = `${mDate.getFullYear()}-${String(mDate.getMonth() + 1).padStart(2, '0')}`;
+      const openingKg = runningKg;
       const inKg = monthInKg.get(mKey) || 0;
       const outKg = monthOutKg.get(mKey) || 0;
       const adjKg = monthAdjKg.get(mKey) || 0;
       runningKg += inKg - outKg - adjKg;
+      const openingStockTons = Math.max(0, Number((openingKg / 1000).toFixed(2)));
       const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
       monthlyPoints.push({
         dateKey: mKey,
         shortLabel: mDate.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' }),
         fullLabel: mDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+        openingStockTons,
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
         adjustmentTons: Number((adjKg / 1000).toFixed(2)),
@@ -816,15 +830,18 @@ export function buildStockVsUsageSeries(
     for (let m = 0; m <= endMonthIdx; m++) {
       const mDate = new Date(targetYear, m, 1);
       const mKey = `${targetYear}-${String(m + 1).padStart(2, '0')}`;
+      const openingKg = runningKg;
       const inKg = monthInKg.get(mKey) || 0;
       const outKg = monthOutKg.get(mKey) || 0;
       const adjKg = monthAdjKg.get(mKey) || 0;
       runningKg += inKg - outKg - adjKg;
+      const openingStockTons = Math.max(0, Number((openingKg / 1000).toFixed(2)));
       const stockBalanceTons = Math.max(0, Number((runningKg / 1000).toFixed(2)));
       yearlyMonthlyPoints.push({
         dateKey: mKey,
         shortLabel: mDate.toLocaleDateString('id-ID', { month: 'short' }),
         fullLabel: mDate.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }),
+        openingStockTons,
         incomingTons: Number((inKg / 1000).toFixed(2)),
         usageTons: Number((outKg / 1000).toFixed(2)),
         adjustmentTons: Number((adjKg / 1000).toFixed(2)),
@@ -855,6 +872,7 @@ export function buildStockVsUsageSeries(
       key: string;
       shortLabel: string;
       fullLabel: string;
+      openingBalanceKg: number;
       inKg: number;
       outKg: number;
       adjKg: number;
@@ -910,6 +928,7 @@ export function buildStockVsUsageSeries(
           key,
           shortLabel,
           fullLabel,
+          openingBalanceKg: rec.openingBalanceKg,
           inKg: rec.inKg,
           outKg: rec.outKg,
           adjKg: rec.adjKg,
@@ -919,11 +938,13 @@ export function buildStockVsUsageSeries(
     });
 
     const groupedPoints: StockVsUsagePoint[] = Array.from(buckets.values()).map((b) => {
+      const openingStockTons = Math.max(0, Number((b.openingBalanceKg / 1000).toFixed(2)));
       const stockBalanceTons = Math.max(0, Number((b.closingBalanceKg / 1000).toFixed(2)));
       return {
         dateKey: b.key,
         shortLabel: b.shortLabel,
         fullLabel: b.fullLabel,
+        openingStockTons,
         incomingTons: Number((b.inKg / 1000).toFixed(2)),
         usageTons: Number((b.outKg / 1000).toFixed(2)),
         adjustmentTons: Number((b.adjKg / 1000).toFixed(2)),

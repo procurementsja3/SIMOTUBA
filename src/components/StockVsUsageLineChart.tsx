@@ -226,19 +226,6 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
             : 'Pemakaian (Ton/Thn)'
           : 'Pemakaian (Ton/Hr)';
 
-  const incomingTooltipLabel =
-    periodMode === 'WEEKLY'
-      ? 'Penerimaan Minggu Ini'
-      : periodMode === 'MONTHLY'
-        ? isMonthlyDaily1M
-          ? 'Penerimaan Hari Ini'
-          : 'Penerimaan Bulan Ini'
-        : periodMode === 'YEARLY'
-          ? isYearlySingleYear
-            ? 'Penerimaan Bulan Ini'
-            : 'Penerimaan Tahun Ini'
-          : 'Penerimaan Hari Ini';
-
   const footerHintText =
     periodMode === 'DAILY'
       ? `Grafik tren harian ${dailyRange === '7D' ? '7' : dailyRange === '30D' ? '30' : '14'} hari terakhir · Arahkan kursor untuk detail`
@@ -647,31 +634,11 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="space-y-1 font-mono-num">
+                  <div className="space-y-1.5 font-mono-num">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-sans text-slate-600">
-                        <span className="w-2 h-2 rounded-full bg-lime-600 inline-block" />
-                        Saldo Stok
-                      </span>
-                      <span
-                        className={`font-bold ${
-                          activeCoord.point.isBelowSafety ? 'text-red-700' : 'text-slate-900'
-                        }`}
-                      >
-                        {activeCoord.point.stockBalanceTons.toLocaleString('id-ID', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{' '}
-                        Ton
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-sans text-slate-600">
-                        <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
-                        Pemakaian
-                      </span>
-                      <span className="font-bold text-blue-700">
-                        {activeCoord.point.usageTons.toLocaleString('id-ID', {
+                      <span className="font-sans text-slate-600">Saldo Awal</span>
+                      <span className="font-semibold text-slate-800">
+                        {(activeCoord.point.openingStockTons ?? 0).toLocaleString('id-ID', {
                           minimumFractionDigits: 2,
                           maximumFractionDigits: 2,
                         })}{' '}
@@ -679,8 +646,8 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                       </span>
                     </div>
                     {activeCoord.point.incomingTons > 0 && (
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                        <span className="font-sans text-slate-500">{incomingTooltipLabel}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-sans text-slate-600">Penerimaan</span>
                         <span className="font-bold text-emerald-700">
                           +
                           {activeCoord.point.incomingTons.toLocaleString('id-ID', {
@@ -691,9 +658,23 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                         </span>
                       </div>
                     )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-sans text-slate-600">
+                        <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
+                        Pemakaian
+                      </span>
+                      <span className="font-bold text-blue-700">
+                        {activeCoord.point.usageTons > 0 ? '-' : ''}
+                        {activeCoord.point.usageTons.toLocaleString('id-ID', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        Ton
+                      </span>
+                    </div>
                     {(activeCoord.point.adjustmentTons || 0) > 0 && (
-                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                        <span className="font-sans text-slate-500">Penyesuaian Saldo</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-sans text-slate-600">Penyesuaian</span>
                         <span className="font-bold text-amber-700">
                           -
                           {(activeCoord.point.adjustmentTons || 0).toLocaleString('id-ID', {
@@ -704,6 +685,23 @@ export const StockVsUsageLineChart: React.FC<StockVsUsageLineChartProps> = ({
                         </span>
                       </div>
                     )}
+                    <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-200">
+                      <span className="inline-flex items-center gap-1.5 font-sans font-bold text-slate-800">
+                        <span className="w-2 h-2 rounded-full bg-lime-600 inline-block" />
+                        Saldo Akhir
+                      </span>
+                      <span
+                        className={`font-extrabold ${
+                          activeCoord.point.isBelowSafety ? 'text-red-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {activeCoord.point.stockBalanceTons.toLocaleString('id-ID', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        Ton
+                      </span>
+                    </div>
                     {activeCoord.point.hasHistoricalOpeningGap && (
                       <div className="pt-1 border-t border-slate-100 font-sans text-[10px] leading-snug text-slate-500">
                         Pengeluaran tercatat sebelum data penerimaan masuk di sistem (saldo dibulatkan minimal 0,00 Ton).
