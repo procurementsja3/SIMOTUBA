@@ -56,12 +56,22 @@ function computeNiceMinutesMax(rawMaxMinutes: number): number {
   return Math.ceil(safe / 240) * 240;
 }
 
-const BAR_COLORS = [
+type ParetoSortMode = 'LONGEST_TO_FASTEST' | 'FASTEST_TO_LONGEST';
+
+const BAR_COLORS_LONGEST = [
   { fill: '#e11d48', stroke: '#be123c', badge: 'bg-rose-100 text-rose-900 border-rose-300' },
   { fill: '#d97706', stroke: '#b45309', badge: 'bg-amber-100 text-amber-900 border-amber-300' },
   { fill: '#f59e0b', stroke: '#d97706', badge: 'bg-amber-50 text-amber-800 border-amber-300' },
   { fill: '#0284c7', stroke: '#0369a1', badge: 'bg-sky-50 text-sky-900 border-sky-300' },
   { fill: '#0d9488', stroke: '#0f766e', badge: 'bg-teal-50 text-teal-900 border-teal-300' },
+];
+
+const BAR_COLORS_FASTEST = [
+  { fill: '#059669', stroke: '#047857', badge: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
+  { fill: '#0d9488', stroke: '#0f766e', badge: 'bg-teal-100 text-teal-900 border-teal-300' },
+  { fill: '#0284c7', stroke: '#0369a1', badge: 'bg-sky-100 text-sky-900 border-sky-300' },
+  { fill: '#f59e0b', stroke: '#d97706', badge: 'bg-amber-50 text-amber-900 border-amber-300' },
+  { fill: '#ea580c', stroke: '#c2410c', badge: 'bg-orange-50 text-orange-900 border-orange-300' },
 ];
 
 export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> = ({
@@ -73,13 +83,14 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
   onToggleOpen,
   onSelectTransaction,
 }) => {
+  const [sortMode, setSortMode] = useState<ParetoSortMode>('LONGEST_TO_FASTEST');
   const [hoveredRank, setHoveredRank] = useState<number | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number>(DEFAULT_CHART_WIDTH);
 
   useEffect(() => {
     setHoveredRank(null);
-  }, [selectedVendorLabel, transactions.length, isOpen]);
+  }, [selectedVendorLabel, transactions.length, isOpen, sortMode]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -142,7 +153,11 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
         };
       })
       .filter((entry) => entry.totalSeconds > 0)
-      .sort((a, b) => b.totalSeconds - a.totalSeconds);
+      .sort((a, b) =>
+        sortMode === 'LONGEST_TO_FASTEST'
+          ? b.totalSeconds - a.totalSeconds
+          : a.totalSeconds - b.totalSeconds
+      );
 
     const totalValidCount = validEntries.length;
     const top5Raw = validEntries.slice(0, 5);
@@ -171,7 +186,8 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
       };
     });
 
-    const maxMinutes = items.length > 0 ? items[0].totalMinutes : 60;
+    const maxMinutes =
+      items.length > 0 ? Math.max(...items.map((item) => item.totalMinutes)) : 60;
     const axisMaxMinutes = computeNiceMinutesMax(maxMinutes * 1.12);
 
     return {
@@ -179,7 +195,12 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
       totalValidCount,
       axisMaxMinutes,
     };
-  }, [transactions, allTransactions, schedules]);
+  }, [transactions, allTransactions, schedules, sortMode]);
+
+  const activePaletteList =
+    sortMode === 'LONGEST_TO_FASTEST' ? BAR_COLORS_LONGEST : BAR_COLORS_FASTEST;
+  const modeDirectionLabel =
+    sortMode === 'LONGEST_TO_FASTEST' ? 'Terlama → Tercepat' : 'Tercepat → Terlama';
 
   const chartWidth = Math.max(MIN_CHART_WIDTH, measuredWidth);
   const plotWidth = chartWidth - PAD_LEFT - PAD_RIGHT;
@@ -219,7 +240,7 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wide text-slate-900">
             <BarChart3 className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            <span>Grafik Pareto Durasi Siklus (Top 5 Terlama → Tercepat)</span>
+            <span>Grafik Pareto Durasi Siklus (Top 5 {modeDirectionLabel})</span>
           </span>
           <span className="px-2 py-0.5 rounded-md bg-amber-100/90 border border-amber-300 text-[10px] font-bold text-amber-950 truncate max-w-[220px]">
             {selectedVendorLabel || 'Semua Vendor'}
@@ -229,19 +250,54 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 border-slate-300 border-b-slate-400 bg-white hover:bg-amber-50 hover:border-amber-400 text-[11px] font-bold text-slate-800 transition-colors cursor-pointer shrink-0"
-          aria-expanded={isOpen}
-        >
-          <span>{isOpen ? 'Sembunyikan Grafik Pareto' : 'Tampilkan Grafik Pareto'}</span>
-          {isOpen ? (
-            <ChevronUp className="w-3.5 h-3.5 text-amber-700" />
-          ) : (
-            <ChevronDown className="w-3.5 h-3.5 text-amber-700" />
-          )}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Pilihan Urutan Grafik Pareto"
+            className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 border border-slate-300"
+          >
+            <button
+              type="button"
+              onClick={() => setSortMode('LONGEST_TO_FASTEST')}
+              className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer ${
+                sortMode === 'LONGEST_TO_FASTEST'
+                  ? 'bg-rose-700 shadow-2xs'
+                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+              }`}
+            >
+              <span className={sortMode === 'LONGEST_TO_FASTEST' ? 'text-white!' : ''}>
+                Top 5 Terlama → Tercepat
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSortMode('FASTEST_TO_LONGEST')}
+              className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-colors cursor-pointer ${
+                sortMode === 'FASTEST_TO_LONGEST'
+                  ? 'bg-emerald-700 shadow-2xs'
+                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/80'
+              }`}
+            >
+              <span className={sortMode === 'FASTEST_TO_LONGEST' ? 'text-white!' : ''}>
+                Top 5 Tercepat → Terlama
+              </span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleOpen}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-b-2 border-slate-300 border-b-slate-400 bg-white hover:bg-amber-50 hover:border-amber-400 text-[11px] font-bold text-slate-800 transition-colors cursor-pointer shrink-0"
+            aria-expanded={isOpen}
+          >
+            <span>{isOpen ? 'Sembunyikan Grafik Pareto' : 'Tampilkan Grafik Pareto'}</span>
+            {isOpen ? (
+              <ChevronUp className="w-3.5 h-3.5 text-amber-700" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-amber-700" />
+            )}
+          </button>
+        </div>
       </div>
 
       {isOpen && (
@@ -257,8 +313,12 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] bg-slate-50/80 border border-slate-200 rounded-lg px-3 py-2">
                 <div className="flex flex-wrap items-center gap-3 text-slate-700 font-semibold">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-xs bg-amber-600 inline-block" />
-                    <span>Durasi Siklus Armada (Terlama → Tercepat)</span>
+                    <span
+                      className={`w-2.5 h-2.5 rounded-xs inline-block ${
+                        sortMode === 'LONGEST_TO_FASTEST' ? 'bg-amber-600' : 'bg-emerald-600'
+                      }`}
+                    />
+                    <span>Durasi Siklus Armada ({modeDirectionLabel})</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-4 h-0.5 bg-[#7c2d12] inline-block" />
@@ -295,7 +355,7 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                   viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
                   className="block select-none"
                   role="img"
-                  aria-label="Grafik Pareto Top 5 Durasi Siklus Terlama sampai Tercepat"
+                  aria-label={`Grafik Pareto Top 5 Durasi Siklus ${modeDirectionLabel}`}
                 >
                   {/* Gridlines (Left Duration & Right Cumulative %) */}
                   {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
@@ -352,14 +412,14 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                     80%
                   </text>
 
-                  {/* Vertical Bars (Top 5 Longest -> Fastest) */}
+                  {/* Vertical Bars */}
                   {paretoData.items.map((item, idx) => {
                     const cx = PAD_LEFT + slotWidth * idx + slotWidth / 2;
                     const barTop = yForMinutes(item.totalMinutes);
                     const barBase = PAD_TOP + PLOT_HEIGHT;
                     const barHeight = Math.max(4, barBase - barTop);
                     const bx = cx - barWidth / 2;
-                    const palette = BAR_COLORS[idx] || BAR_COLORS[BAR_COLORS.length - 1];
+                    const palette = activePaletteList[idx] || activePaletteList[activePaletteList.length - 1];
                     const isHovered = hoveredRank === item.rank;
 
                     return (
@@ -438,8 +498,10 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                     const cx = PAD_LEFT + slotWidth * idx + slotWidth / 2;
                     const cy = yForPct(item.cumulativePct);
                     const barTop = yForMinutes(item.totalMinutes);
-                    // Avoid colliding with bar top duration label
-                    const placeBelow = Math.abs(cy - barTop) < 22 || cy < PAD_TOP + 16;
+                    const barBase = PAD_TOP + PLOT_HEIGHT;
+                    // Avoid colliding with bar top duration label or X-axis
+                    const placeBelow =
+                      cy < PAD_TOP + 20 || (Math.abs(cy - barTop) < 22 && cy < barBase - 24);
                     const labelY = placeBelow ? cy + 16 : cy - 10;
 
                     return (
@@ -476,7 +538,7 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                 </svg>
               </div>
 
-              {/* Compact Top-5 Summary Table (Terlama -> Tercepat) */}
+              {/* Compact Top-5 Summary Table */}
               <div className="overflow-x-auto rounded-lg border border-slate-200">
                 <table className="w-full text-left text-[11px] border-collapse">
                   <thead className="bg-slate-50 text-slate-600 uppercase text-[9.5px] border-b border-slate-200">
@@ -492,8 +554,21 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono-num">
                     {paretoData.items.map((item, idx) => {
-                      const palette = BAR_COLORS[idx] || BAR_COLORS[BAR_COLORS.length - 1];
+                      const palette =
+                        activePaletteList[idx] || activePaletteList[activePaletteList.length - 1];
                       const isHovered = hoveredRank === item.rank;
+                      const rankEdgeLabel =
+                        sortMode === 'LONGEST_TO_FASTEST'
+                          ? idx === 0
+                            ? 'Terlama'
+                            : idx === paretoData.items.length - 1
+                              ? 'Tercepat (Top 5)'
+                              : ''
+                          : idx === 0
+                            ? 'Tercepat'
+                            : idx === paretoData.items.length - 1
+                              ? 'Terlama (Top 5)'
+                              : '';
                       return (
                         <tr
                           key={item.tx.id}
@@ -508,7 +583,7 @@ export const CycleDurationParetoChart: React.FC<CycleDurationParetoChartProps> =
                             <span
                               className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold ${palette.badge}`}
                             >
-                              #{item.rank} {idx === 0 ? 'Terlama' : idx === paretoData.items.length - 1 ? 'Tercepat (Top 5)' : ''}
+                              #{item.rank} {rankEdgeLabel}
                             </span>
                           </td>
                           <td className="py-1.5 px-2.5 whitespace-nowrap">
