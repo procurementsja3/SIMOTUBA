@@ -45,6 +45,7 @@ import {
   getLinkedTransactionForSchedule,
   getEffectiveScheduleStatus as computeEffectiveScheduleStatus,
 } from '../utils/scheduleStatusUtils';
+import { downloadCsvFile } from '../utils/csvUtils';
 
 interface SupplierColorTheme {
   dot: string;
@@ -210,6 +211,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [isPdfDropdownOpen, setIsPdfDropdownOpen] = useState(false);
   const [pdfSelectedSupplier, setPdfSelectedSupplier] = useState<string>('ALL');
   const pdfDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [isPoPdfDropdownOpen, setIsPoPdfDropdownOpen] = useState(false);
+  const [poExportScope, setPoExportScope] = useState<SchedulePdfExportScope>('ALL_STATUS');
+  const [poExportSearch, setPoExportSearch] = useState('');
+  const poPdfDropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!detailSchedule) return;
@@ -244,6 +249,29 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isPdfDropdownOpen]);
+
+  useEffect(() => {
+    if (!isPoPdfDropdownOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        poPdfDropdownRef.current &&
+        !poPdfDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsPoPdfDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsPoPdfDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isPoPdfDropdownOpen]);
 
   // AI Schedule Advice state
   interface AiScheduleAdvice {
@@ -1253,6 +1281,227 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       weekLabel: weeklyOptions?.weekLabel,
       groupByWeek: weeklyOptions?.groupByWeek,
       activeFilterNote: filterParts.length > 0 ? filterParts.join(' · ') : undefined,
+    });
+  };
+
+  const pdfSchedulesByPo = (() => {
+    const map = new Map<
+      string,
+      {
+        poKey: string;
+        poNumber: string;
+        supplierName: string;
+        matchedPo?: PurchaseOrder;
+        waitProgressCount: number;
+        onProgressCount: number;
+        completedCount: number;
+        totalCount: number;
+        totalEstimatedKg: number;
+        latestEtaMs: number;
+      }
+    >();
+
+    pdfExportBaseSchedules.forEach((sch) => {
+      const matchedPo =
+        (sch.poId ? purchaseOrders.find((p) => p.id === sch.poId) : undefined) ||
+        purchaseOrders.find(
+          (p) =>
+            (p.poNumber || '').trim().toUpperCase() ===
+            (sch.poNumber || '').trim().toUpperCase()
+        );
+      const poNumber = (sch.poNumber || matchedPo?.poNumber || sch.poId || 'TANPA-PO').trim();
+      const poKey = poNumber.toUpperCase();
+      const supplierName =
+        normalizeSupplierName(sch.supplierName || matchedPo?.supplierName) ||
+        'Vendor Tidak Diketahui';
+      const eff = getEffectiveScheduleStatus(sch);
+      const etaMs = parseEtaSortValue(sch.etaDateTime);
+
+      const existing = map.get(poKey) || {
+        poKey,
+        poNumber,
+        supplierName,
+        matchedPo,
+        waitProgressCount: 0,
+        onProgressCount: 0,
+        completedCount: 0,
+        totalCount: 0,
+        totalEstimatedKg: 0,
+        latestEtaMs: 0,
+      };
+
+      existing.totalCount += 1;
+      existing.totalEstimatedKg += Math.max(0, Number(sch.estimatedTonnage || 0));
+      if (etaMs > existing.latestEtaMs) existing.latestEtaMs = etaMs;
+      if (!existing.matchedPo && matchedPo) existing.matchedPo = matchedPo;
+      if (eff === 'SCHEDULED') {
+        existing.waitProgressCount += 1;
+      } else if (eff === 'ON_WAY') {
+        existing.onProgressCount += 1;
+      } else if (eff === 'COMPLETED') {
+        existing.completedCount += 1;
+      }
+
+      map.set(poKey, existing);
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (b.latestEtaMs !== a.latestEtaMs) return b.latestEtaMs - a.latestEtaMs;
+      return a.poNumber.localeCompare(b.poNumber, 'id-ID');
+    });
+  })();
+
+  const filteredPdfSchedulesByPo = (() => {
+    const q = poExportSearch.trim().toLowerCase();
+    return pdfSchedulesByPo.filter((grp) => {
+      const scopeCount =
+        poExportScope === 'WAIT_PROGRESS'
+          ? grp.waitProgressCount
+          : poExportScope === 'ON_WAY'
+            ? grp.onProgressCount
+            : poExportScope === 'COMPLETED'
+              ? grp.completedCount
+              : grp.totalCount;
+      if (scopeCount === 0) return false;
+      if (!q) return true;
+      return (
+        grp.poNumber.toLowerCase().includes(q) ||
+        grp.supplierName.toLowerCase().includes(q)
+      );
+    });
+  })();
+
+  const handleDownloadScheduleByPo = (
+    poNumber: string | undefined,
+    scope: SchedulePdfExportScope,
+    format: 'PDF' | 'CSV'
+  ) => {
+    const targetList = pdfExportBaseSchedules.filter((sch) => {
+      const eff = getEffectiveScheduleStatus(sch);
+      const matchesScope =
+        scope === 'WAIT_PROGRESS'
+          ? eff === 'SCHEDULED'
+          : scope === 'ON_WAY'
+            ? eff === 'ON_WAY'
+            : scope === 'COMPLETED'
+              ? eff === 'COMPLETED'
+              : eff === 'SCHEDULED' || eff === 'ON_WAY' || eff === 'COMPLETED';
+      if (!matchesScope) return false;
+      if (poNumber) {
+        const schPo = (sch.poNumber || sch.poId || '').trim().toUpperCase();
+        if (schPo !== poNumber.trim().toUpperCase()) return false;
+      }
+      return true;
+    });
+
+    if (targetList.length === 0) return;
+
+    const poGroups = new Map<string, ArrivalSchedule[]>();
+    schedules.forEach((s) => {
+      const list = poGroups.get(s.poId) || [];
+      list.push(s);
+      poGroups.set(s.poId, list);
+    });
+
+    if (format === 'CSV') {
+      const headers = [
+        'ID Jadwal',
+        'Kode PO',
+        'Supplier',
+        'Status Jadwal',
+        'Tanggal ETA',
+        'Week',
+        'Kuota RIT PO',
+        'Estimasi Tonase (Kg)',
+        'Estimasi (Ton)',
+        'Armada (Rit)',
+        'Nopol Armada',
+        'Tiket Masuk',
+        'Netto Realisasi (Kg)',
+        'Keterangan',
+      ];
+
+      const rows = targetList.map((sch) => {
+        const seqInfo = poSequenceMap.get(sch.id);
+        const poAll = poGroups.get(sch.poId) || [sch];
+        const poIdx = poAll.findIndex((s) => s.id === sch.id);
+        const quotaLabel = seqInfo
+          ? `#${seqInfo.index + 1}/${seqInfo.total}`
+          : `#${poIdx >= 0 ? poIdx + 1 : 1}/${poAll.length}`;
+        const badge = getScheduleStatusBadge(sch);
+        const wkInfo = getScheduleWeekMeta(sch.etaDateTime);
+        const linkedTx = getLinkedTransaction(sch);
+        const estKg = Number(sch.estimatedTonnage || 0);
+        return [
+          sch.id,
+          sch.poNumber || sch.poId || '',
+          normalizeSupplierName(sch.supplierName) || sch.supplierName || '',
+          badge.label,
+          formatDateOnly(sch.etaDateTime),
+          wkInfo ? `Week ${wkInfo.weekNumber} (${wkInfo.rangeShort})` : '',
+          quotaLabel,
+          estKg,
+          Number((estKg / 1000).toFixed(2)),
+          Math.max(1, Number(sch.estimatedTruckCount || 1)),
+          linkedTx?.vehiclePlate || '',
+          linkedTx?.ticketNumber || '',
+          linkedTx?.nettoWeight || 0,
+          sch.remarks || '',
+        ];
+      });
+
+      const safeSlug = (val: string) =>
+        val
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 32) || 'Semua';
+      const scopeSlug =
+        scope === 'WAIT_PROGRESS'
+          ? 'Wait_Progress'
+          : scope === 'ON_WAY'
+            ? 'On_Progress'
+            : scope === 'COMPLETED'
+              ? 'Selesai'
+              : 'Semua_Status';
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const fileName = poNumber
+        ? `SIMOTUBA_Jadwal_PO_${safeSlug(poNumber)}_${scopeSlug}_${dateStamp}.csv`
+        : `SIMOTUBA_Jadwal_Semua_PO_${scopeSlug}_${dateStamp}.csv`;
+      downloadCsvFile(fileName, headers, rows);
+      return;
+    }
+
+    const items: SchedulePdfItem[] = targetList.map((sch) => {
+      const rawEff = getEffectiveScheduleStatus(sch);
+      const eff: SchedulePdfItem['effectiveStatus'] =
+        rawEff === 'COMPLETED'
+          ? 'COMPLETED'
+          : rawEff === 'ON_WAY'
+            ? 'ON_WAY'
+            : 'WAIT_PROGRESS';
+      const seqInfo = poSequenceMap.get(sch.id);
+      const poAll = poGroups.get(sch.poId) || [sch];
+      const poIdx = poAll.findIndex((s) => s.id === sch.id);
+      const badge = getScheduleStatusBadge(sch);
+      const weekInfo = getScheduleWeekMeta(sch.etaDateTime);
+      return {
+        schedule: sch,
+        effectiveStatus: eff,
+        statusLabel: badge.label,
+        poQuotaLabel: seqInfo
+          ? `#${seqInfo.index + 1}/${seqInfo.total}`
+          : `#${poIdx >= 0 ? poIdx + 1 : 1}/${poAll.length}`,
+        etaLabel: formatDateOnly(sch.etaDateTime),
+        weekKey: weekInfo?.weekKey,
+        weekLabel: weekInfo?.fullLabel,
+        linkedTransaction: getLinkedTransaction(sch),
+      };
+    });
+
+    exportScheduleArrivalsPdf({
+      scope,
+      items,
+      poNumber,
     });
   };
 
@@ -2297,6 +2546,248 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Dropdown Download Data Per Kode PO */}
+          <div className="relative" ref={poPdfDropdownRef}>
+            <button
+              type="button"
+              disabled={pdfSchedulesByPo.length === 0}
+              onClick={() => setIsPoPdfDropdownOpen((prev) => !prev)}
+              aria-expanded={isPoPdfDropdownOpen}
+              aria-haspopup="menu"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+                pdfSchedulesByPo.length > 0
+                  ? 'bg-white hover:bg-amber-50 border-slate-300 hover:border-amber-400 text-slate-800 cursor-pointer shadow-2xs'
+                  : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+              }`}
+              title={
+                pdfSchedulesByPo.length > 0
+                  ? 'Download data jadwal pengiriman (PDF / CSV) berdasarkan kode PO'
+                  : 'Belum ada data jadwal kode PO'
+              }
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>Download Data Kode PO</span>
+              <span className="font-mono-num text-[10.5px] font-extrabold px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
+                {pdfSchedulesByPo.length}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  isPoPdfDropdownOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isPoPdfDropdownOpen && pdfSchedulesByPo.length > 0 && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-[340px] sm:w-[390px] max-h-[82vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-2.5 z-40 space-y-2"
+              >
+                <div className="px-1 pb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                      Download Data Jadwal Per Kode PO
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      Pilih status lalu unduh PDF atau CSV per kode PO
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPoPdfDropdownOpen(false)}
+                    className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    aria-label="Tutup menu download data kode PO"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Filter Status untuk Download Data Kode PO */}
+                <div className="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                  {[
+                    { id: 'ALL_STATUS' as SchedulePdfExportScope, label: 'Semua' },
+                    { id: 'WAIT_PROGRESS' as SchedulePdfExportScope, label: 'Wait' },
+                    { id: 'ON_WAY' as SchedulePdfExportScope, label: 'On Progress' },
+                    { id: 'COMPLETED' as SchedulePdfExportScope, label: 'Selesai' },
+                  ].map((opt) => {
+                    const isActive = poExportScope === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPoExportScope(opt.id)}
+                        className={`px-1.5 py-1 rounded text-[10.5px] font-bold transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-amber-100 text-amber-950 border border-amber-300 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-white/80 border border-transparent'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Cari Kode PO */}
+                {pdfSchedulesByPo.length > 3 && (
+                  <div className="relative flex items-center">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={poExportSearch}
+                      onChange={(e) => setPoExportSearch(e.target.value)}
+                      placeholder="Cari kode PO atau supplier..."
+                      className="w-full pl-7 pr-6 py-1.5 text-[11px] rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                    />
+                    {poExportSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPoExportSearch('')}
+                        className="absolute right-2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Rekap Semua Kode PO */}
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-900">
+                      Semua Kode PO ({filteredPdfSchedulesByPo.length} PO)
+                    </div>
+                    <div className="text-[10px] font-mono-num text-slate-500">
+                      {poExportScope === 'WAIT_PROGRESS'
+                        ? 'Khusus Status Wait Progress'
+                        : poExportScope === 'ON_WAY'
+                          ? 'Khusus Status On Progress'
+                          : poExportScope === 'COMPLETED'
+                            ? 'Khusus Status Selesai'
+                            : 'Wait Progress + On Progress + Selesai'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={filteredPdfSchedulesByPo.length === 0}
+                      onClick={() => {
+                        handleDownloadScheduleByPo(undefined, poExportScope, 'PDF');
+                        setIsPoPdfDropdownOpen(false);
+                      }}
+                      className="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      title="Download PDF semua kode PO"
+                    >
+                      PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={filteredPdfSchedulesByPo.length === 0}
+                      onClick={() => {
+                        handleDownloadScheduleByPo(undefined, poExportScope, 'CSV');
+                        setIsPoPdfDropdownOpen(false);
+                      }}
+                      className="px-2 py-1 rounded-md bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                      title="Download CSV/Excel semua kode PO"
+                    >
+                      CSV
+                    </button>
+                  </div>
+                </div>
+
+                {/* Daftar Masing-Masing Kode PO */}
+                <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+                  {filteredPdfSchedulesByPo.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-slate-500">
+                      Tidak ada kode PO pada status atau pencarian ini.
+                    </div>
+                  ) : (
+                    filteredPdfSchedulesByPo.map((grp) => {
+                      const statusParts: string[] = [];
+                      if (grp.waitProgressCount > 0) statusParts.push(`${grp.waitProgressCount} Wait`);
+                      if (grp.onProgressCount > 0) statusParts.push(`${grp.onProgressCount} On`);
+                      if (grp.completedCount > 0) statusParts.push(`${grp.completedCount} Selesai`);
+                      const scopedCount =
+                        poExportScope === 'WAIT_PROGRESS'
+                          ? grp.waitProgressCount
+                          : poExportScope === 'ON_WAY'
+                            ? grp.onProgressCount
+                            : poExportScope === 'COMPLETED'
+                              ? grp.completedCount
+                              : grp.totalCount;
+                      return (
+                        <div
+                          key={grp.poKey}
+                          className="rounded-lg border border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30 p-2 flex items-center justify-between gap-2 transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono-num text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-300">
+                                {grp.poNumber}
+                              </span>
+                              <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                {scopedCount} Jadwal
+                              </span>
+                              {grp.matchedPo?.status && (
+                                <span
+                                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                                    grp.matchedPo.status === 'CLOSED'
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-sky-50 text-sky-800 border-sky-200'
+                                  }`}
+                                >
+                                  {grp.matchedPo.status}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="text-[10.5px] font-semibold text-slate-700 truncate mt-0.5"
+                              title={grp.supplierName}
+                            >
+                              {grp.supplierName}
+                            </div>
+                            <div className="text-[10px] font-mono-num text-slate-500">
+                              {statusParts.join(' · ')} ·{' '}
+                              {(grp.totalEstimatedKg / 1000).toLocaleString('id-ID', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              Ton
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleDownloadScheduleByPo(grp.poNumber, poExportScope, 'PDF');
+                                setIsPoPdfDropdownOpen(false);
+                              }}
+                              className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold transition-colors cursor-pointer"
+                              title={`Download PDF jadwal kode PO ${grp.poNumber}`}
+                            >
+                              PDF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleDownloadScheduleByPo(grp.poNumber, poExportScope, 'CSV');
+                                setIsPoPdfDropdownOpen(false);
+                              }}
+                              className="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer"
+                              title={`Download CSV/Excel jadwal kode PO ${grp.poNumber}`}
+                            >
+                              CSV
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
           </div>

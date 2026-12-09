@@ -24,6 +24,7 @@ export interface ExportSchedulePdfOptions {
   items: SchedulePdfItem[];
   activeFilterNote?: string;
   vendorName?: string;
+  poNumber?: string;
   weekKey?: string;
   weekLabel?: string;
   groupByWeek?: boolean;
@@ -94,6 +95,7 @@ export function exportScheduleArrivalsPdf({
   items,
   activeFilterNote,
   vendorName,
+  poNumber,
   weekKey,
   weekLabel,
   groupByWeek,
@@ -151,13 +153,19 @@ export function exportScheduleArrivalsPdf({
     ? 'LAPORAN JADWAL PENGIRIMAN — REKAP PER WEEK'
     : weekLabel
       ? `LAPORAN JADWAL PENGIRIMAN — ${weekLabel.toUpperCase()}`
-      : meta.title;
+      : poNumber
+        ? `LAPORAN JADWAL PENGIRIMAN — KODE PO ${poNumber}`
+        : meta.title;
   doc.text(headerTitle, marginX, 15.8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(203, 213, 225);
   const scopeContextParts: string[] = [];
+  if (poNumber) {
+    scopeContextParts.push(`Kode PO: ${poNumber}`);
+    scopeContextParts.push(`Status: ${meta.badgeLabel}`);
+  }
   if (weekLabel) {
     scopeContextParts.push(`Periode: ${weekLabel}`);
   }
@@ -635,12 +643,13 @@ export function exportScheduleArrivalsPdf({
       .slice(0, 36);
 
   const dateStamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}`;
+  const poPart = poNumber ? `_PO_${safeSlug(poNumber)}` : '';
   const vendorPart = vendorName ? `_${safeSlug(vendorName)}` : '';
   const weekPart = groupByWeek
     ? '_Per_Week'
     : weekKey || weekLabel
       ? `_${safeSlug(weekKey || weekLabel || '')}`
       : '';
-  const fileName = `SIMOTUBA_Jadwal_Pengiriman_${meta.slug}${weekPart}${vendorPart}_${dateStamp}.pdf`;
+  const fileName = `SIMOTUBA_Jadwal_Pengiriman${poPart}_${meta.slug}${weekPart}${vendorPart}_${dateStamp}.pdf`;
   doc.save(fileName);
 }

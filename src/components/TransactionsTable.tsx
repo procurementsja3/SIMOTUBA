@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   FileText, 
   Search, 
   Download, 
+  FileDown,
   Printer, 
   CheckCircle2, 
   Clock, 
@@ -32,6 +33,12 @@ import {
 } from '../utils/toleranceUtils';
 import { downloadCsvFile } from '../utils/csvUtils';
 import { formatDisplayTicketNumber } from '../utils/ticketUtils';
+import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
+import {
+  buildReceivedPoGroups,
+  exportReceivedPoPdf,
+  ReceivedPoGroupSummary,
+} from '../utils/poReceivedPdfUtils';
 
 interface TransactionsTableProps {
   transactions: CoalTransaction[];
@@ -83,6 +90,13 @@ const combineDateAndTimeToIso = (dateStr: string, timeStr: string, fallbackIso?:
   return base.toISOString();
 };
 
+const getTransactionWeekMeta = (isoDate?: string) => {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return getISOWeekInfo(parsed);
+};
+
 export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   transactions,
   purchaseOrders,
@@ -98,6 +112,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   const [supplierFilter, setSupplierFilter] = useState<string>('');
   // Per-column header search filters
   const [colDate, setColDate] = useState('');
+  const [colWeek, setColWeek] = useState('');
   const [colTicket, setColTicket] = useState('');
   const [colPlateDriver, setColPlateDriver] = useState('');
   const [colRitase, setColRitase] = useState('');
@@ -112,6 +127,9 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   const [colQc, setColQc] = useState('');
   const [colRemarks, setColRemarks] = useState('');
   const [selectedTimelineTx, setSelectedTimelineTx] = useState<CoalTransaction | null>(null);
+  const [isPoDownloadMenuOpen, setIsPoDownloadMenuOpen] = useState(false);
+  const [poSearchQuery, setPoSearchQuery] = useState('');
+  const poDownloadMenuRef = useRef<HTMLDivElement | null>(null);
   const [editingTx, setEditingTx] = useState<CoalTransaction | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<{
@@ -366,6 +384,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
 
   const isAnyColumnFilterActive = Boolean(
     colDate.trim() ||
+      colWeek.trim() ||
       colTicket.trim() ||
       colPlateDriver.trim() ||
       colRitase.trim() ||
@@ -384,6 +403,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
 
   const handleResetColumnFilters = () => {
     setColDate('');
+    setColWeek('');
     setColTicket('');
     setColPlateDriver('');
     setColRitase('');
@@ -425,6 +445,15 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
           : '';
         const isoDate = (tx.gateInTime || '').slice(0, 10).toLowerCase();
         if (!dateStr.includes(dq) && !timeStr.includes(dq) && !isoDate.includes(dq)) return false;
+      }
+
+      // Filter kolom: Week
+      if (colWeek.trim()) {
+        const wq = colWeek.toLowerCase().trim();
+        const wkInfo = getTransactionWeekMeta(tx.gateInTime || tx.suratJalanDate);
+        if (!wkInfo) return false;
+        const searchable = `w-${wkInfo.weekNumber} w${wkInfo.weekNumber} week ${wkInfo.weekNumber} minggu ${wkInfo.weekNumber} ${wkInfo.shortLabel} ${wkInfo.rangeShort}`.toLowerCase();
+        if (!searchable.includes(wq)) return false;
       }
 
       // Filter kolom: No Tiket & Antrean
@@ -540,6 +569,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     schedules,
     statusFilter,
     colDate,
+    colWeek,
     colTicket,
     colPlateDriver,
     colRitase,
@@ -611,6 +641,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     statusFilter,
     supplierFilter,
     colDate,
+    colWeek,
     colTicket,
     colPlateDriver,
     colRitase,
@@ -632,44 +663,47 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   const endIndex = Math.min(startIndex + TX_PAGE_SIZE, sortedTransactions.length);
   const paginatedTransactions = sortedTransactions.slice(startIndex, endIndex);
 
-  const exportToCSV = () => {
-    const headers = [
-      'Tanggal Kedatangan (Pos)',
-      'No Tiket',
-      'No Antrean',
-      'Status',
-      'No PO',
-      'Supplier',
-      'No Polisi',
-      'Driver',
-      'Transporter',
-      'Jam Gate In',
-      'No Surat Jalan',
-      'Berat SJ (kg)',
-      'Berat PO (kg)',
-      'Gross Timbang Masuk (kg)',
-      'Tare Timbang Keluar (kg)',
-      'Netto Pabrik (kg)',
-      'Netto (Ton)',
-      'Selisih PO vs Netto (kg)',
-      'Toleransi PO vs Netto (%)',
-      'Kalori QC (kcal/kg)',
-      'Total Moisture (%)',
-      'Ash (%)',
-      'Sulfur (%)',
-      'Status QC',
-      'Stockpile Alokasi',
-      'Kategori RIT',
-      'Keterangan Pengiriman',
-      'Jam Gate Out'
-    ];
+  const csvHeaders = [
+    'Tanggal Kedatangan (Pos)',
+    'Week',
+    'No Tiket',
+    'No Antrean',
+    'Status',
+    'No PO',
+    'Supplier',
+    'No Polisi',
+    'Driver',
+    'Transporter',
+    'Jam Gate In',
+    'No Surat Jalan',
+    'Berat SJ (kg)',
+    'Berat PO (kg)',
+    'Gross Timbang Masuk (kg)',
+    'Tare Timbang Keluar (kg)',
+    'Netto Pabrik (kg)',
+    'Netto (Ton)',
+    'Selisih PO vs Netto (kg)',
+    'Toleransi PO vs Netto (%)',
+    'Kalori QC (kcal/kg)',
+    'Total Moisture (%)',
+    'Ash (%)',
+    'Sulfur (%)',
+    'Status QC',
+    'Stockpile Alokasi',
+    'Kategori RIT',
+    'Keterangan Pengiriman',
+    'Jam Gate Out',
+  ];
 
-    const rows = sortedTransactions.map((tx) => {
+  const buildCsvRows = (txList: CoalTransaction[]) =>
+    txList.map((tx) => {
       const ritInfo = resolveTransactionRitInfo(tx, transactions, schedules);
       const poTol = getTransactionPoTolerance(tx);
       const poWeightKg = poTol.poWeightKg;
+      const wkInfo = getTransactionWeekMeta(tx.gateInTime || tx.suratJalanDate);
       return [
         tx.gateInTime ? new Date(tx.gateInTime).toLocaleDateString('id-ID') : '',
+        wkInfo ? `Week ${wkInfo.weekNumber} (${wkInfo.rangeShort})` : '',
         formatDisplayTicketNumber(tx.ticketNumber),
         tx.queueNumber,
         tx.status,
@@ -700,11 +734,90 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       ];
     });
 
+  const exportToCSV = () => {
     downloadCsvFile(
       `rekap_transaksi_batubara_${new Date().toISOString().slice(0, 10)}.csv`,
-      headers,
-      rows
+      csvHeaders,
+      buildCsvRows(sortedTransactions)
     );
+  };
+
+  useEffect(() => {
+    if (!isPoDownloadMenuOpen) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      if (
+        poDownloadMenuRef.current &&
+        !poDownloadMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsPoDownloadMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsPoDownloadMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleMouseDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isPoDownloadMenuOpen]);
+
+  const supplierScopedReceivedTxs = useMemo(() => {
+    if (!supplierFilter) return transactions;
+    return transactions.filter((tx) => (tx.supplierName || '').trim() === supplierFilter);
+  }, [transactions, supplierFilter]);
+
+  const receivedPoGroups = useMemo(
+    () => buildReceivedPoGroups(supplierScopedReceivedTxs, purchaseOrders),
+    [supplierScopedReceivedTxs, purchaseOrders]
+  );
+
+  const filteredReceivedPoGroups = useMemo(() => {
+    const q = poSearchQuery.trim().toLowerCase();
+    if (!q) return receivedPoGroups;
+    return receivedPoGroups.filter(
+      (grp) =>
+        grp.poNumber.toLowerCase().includes(q) ||
+        grp.supplierName.toLowerCase().includes(q)
+    );
+  }, [receivedPoGroups, poSearchQuery]);
+
+  const totalReceivedPoTons = useMemo(
+    () => receivedPoGroups.reduce((sum, g) => sum + g.receivedTonnageTons, 0),
+    [receivedPoGroups]
+  );
+  const totalReceivedPoRits = useMemo(
+    () => receivedPoGroups.reduce((sum, g) => sum + g.ritCount, 0),
+    [receivedPoGroups]
+  );
+
+  const exportReceivedPoCsv = (groups: ReceivedPoGroupSummary[], singlePoNumber?: string) => {
+    const txs = groups.flatMap((g) => g.transactions);
+    if (txs.length === 0) return;
+    const slug = (singlePoNumber || supplierFilter || 'semua_PO')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const fileName = singlePoNumber
+      ? `rekap_penerimaan_PO_${slug}_${dateStamp}.csv`
+      : `rekap_semua_PO_diterima_${slug}_${dateStamp}.csv`;
+    downloadCsvFile(fileName, csvHeaders, buildCsvRows(txs));
+  };
+
+  const handleExportReceivedPoPdf = (groups: ReceivedPoGroupSummary[], singlePoNumber?: string) => {
+    if (groups.length === 0) return;
+    exportReceivedPoPdf({
+      poGroups: groups,
+      allTransactions: transactions,
+      schedules,
+      getPoWeightKg: getTransactionPoWeightKg,
+      selectedSupplierLabel: supplierFilter || undefined,
+      singlePoNumber,
+    });
   };
 
   return (
@@ -794,6 +907,216 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
             <Download className="w-3.5 h-3.5 text-emerald-400" />
             <span>Ekspor CSV / Excel</span>
           </button>
+
+          {/* Dropdown Download Per Kode PO yang Sudah Diterima */}
+          <div className="relative" ref={poDownloadMenuRef}>
+            <button
+              type="button"
+              onClick={() => setIsPoDownloadMenuOpen((prev) => !prev)}
+              disabled={receivedPoGroups.length === 0}
+              aria-expanded={isPoDownloadMenuOpen}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shadow-xs ${
+                receivedPoGroups.length > 0
+                  ? 'bg-white hover:bg-amber-50 text-slate-800 border-slate-300 hover:border-amber-400 cursor-pointer'
+                  : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+              }`}
+              title={
+                receivedPoGroups.length > 0
+                  ? 'Download rekap penerimaan (PDF / CSV) per kode PO yang sudah diterima'
+                  : 'Belum ada kode PO yang sudah diterima'
+              }
+            >
+              <FileDown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>Download Per Kode PO</span>
+              <span className="font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
+                {receivedPoGroups.length}
+              </span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
+                  isPoDownloadMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isPoDownloadMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-1.5 w-80 sm:w-96 rounded-xl bg-white border border-slate-300 shadow-xl p-2.5 z-40 space-y-2 text-left"
+              >
+                <div className="px-1.5 pb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-800">
+                      Download Per Kode PO Diterima
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      {supplierFilter
+                        ? `Filter Supplier: ${supplierFilter}`
+                        : 'Seluruh kode PO yang sudah memiliki penerimaan'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPoDownloadMenuOpen(false)}
+                    className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    aria-label="Tutup menu download PO"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {/* Rekap Gabungan Semua Kode PO Diterima */}
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-900">
+                      Semua Kode PO Diterima ({receivedPoGroups.length} PO)
+                    </div>
+                    <div className="text-[10px] font-mono-num text-slate-600">
+                      {totalReceivedPoRits} Rit ·{' '}
+                      {totalReceivedPoTons.toLocaleString('id-ID', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      Ton Netto
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleExportReceivedPoPdf(receivedPoGroups);
+                        setIsPoDownloadMenuOpen(false);
+                      }}
+                      className="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10.5px] font-bold transition-colors cursor-pointer"
+                      title="Download PDF rekap seluruh kode PO diterima"
+                    >
+                      PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportReceivedPoCsv(receivedPoGroups);
+                        setIsPoDownloadMenuOpen(false);
+                      }}
+                      className="px-2 py-1 rounded-md bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer"
+                      title="Download CSV/Excel rekap seluruh kode PO diterima"
+                    >
+                      CSV
+                    </button>
+                  </div>
+                </div>
+
+                {/* Cari Kode PO */}
+                {receivedPoGroups.length > 3 && (
+                  <div className="relative flex items-center">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2.5 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={poSearchQuery}
+                      onChange={(e) => setPoSearchQuery(e.target.value)}
+                      placeholder="Cari kode PO atau supplier..."
+                      className="w-full pl-7 pr-6 py-1.5 text-[11px] rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                    />
+                    {poSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setPoSearchQuery('')}
+                        className="absolute right-2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Daftar Masing-Masing Kode PO yang Sudah Diterima */}
+                <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+                  {filteredReceivedPoGroups.length === 0 ? (
+                    <div className="py-4 text-center text-[11px] text-slate-500">
+                      Kode PO tidak ditemukan.
+                    </div>
+                  ) : (
+                    filteredReceivedPoGroups.map((group) => (
+                      <div
+                        key={group.poKey}
+                        className="rounded-lg border border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30 p-2 flex items-center justify-between gap-2 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono-num text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-300">
+                              {group.poNumber}
+                            </span>
+                            {group.matchedPo?.status && (
+                              <span
+                                className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                                  group.matchedPo.status === 'CLOSED'
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : 'bg-sky-50 text-sky-800 border-sky-200'
+                                }`}
+                              >
+                                {group.matchedPo.status}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className="text-[10.5px] font-semibold text-slate-700 truncate mt-0.5"
+                            title={group.supplierName}
+                          >
+                            {group.supplierName}
+                          </div>
+                          <div className="text-[10px] font-mono-num text-slate-500">
+                            {group.ritCount} Rit ·{' '}
+                            <strong className="text-slate-800">
+                              {group.receivedTonnageTons.toLocaleString('id-ID', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              Ton
+                            </strong>
+                            {group.targetTonnageKg > 0 && (
+                              <span>
+                                {' '}
+                                ({group.realizationPct}% dari{' '}
+                                {(group.targetTonnageKg / 1000).toLocaleString('id-ID', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}{' '}
+                                T)
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleExportReceivedPoPdf([group], group.poNumber);
+                              setIsPoDownloadMenuOpen(false);
+                            }}
+                            className="px-2 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-[10.5px] font-bold transition-colors cursor-pointer"
+                            title={`Download PDF penerimaan PO ${group.poNumber}`}
+                          >
+                            PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              exportReceivedPoCsv([group], group.poNumber);
+                              setIsPoDownloadMenuOpen(false);
+                            }}
+                            className="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer"
+                            title={`Download CSV/Excel penerimaan PO ${group.poNumber}`}
+                          >
+                            CSV
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -917,7 +1240,25 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   {/* Mobile Actions */}
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-[10px] text-slate-400 font-mono-num">
-                      Masuk: {tx.gateInTime ? `${new Date(tx.gateInTime).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${new Date(tx.gateInTime).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB` : '-'}
+                      {(() => {
+                        const wkInfo = getTransactionWeekMeta(tx.gateInTime || tx.suratJalanDate);
+                        return (
+                          <>
+                            Masuk:{' '}
+                            {tx.gateInTime
+                              ? `${new Date(tx.gateInTime).toLocaleDateString('id-ID', {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                })} ${new Date(tx.gateInTime).toLocaleTimeString('id-ID', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })} WIB`
+                              : '-'}
+                            {wkInfo ? ` · Week ${wkInfo.weekNumber}` : ''}
+                          </>
+                        );
+                      })()}
                     </span>
                     <div className="flex items-center gap-1.5">
                       {tx.status !== 'COMPLETED' && tx.status !== 'REJECTED' && (
@@ -972,6 +1313,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
             <thead className="bg-slate-950/80 text-slate-400 border-b border-slate-800 font-semibold uppercase text-[11px]">
               <tr>
                 <th className="py-3 px-3">Tgl Kedatangan</th>
+                <th className="py-3 px-3 text-center whitespace-nowrap">Week</th>
                 <th className="py-3 px-3">No Tiket & Antrean</th>
                 <th className="py-3 px-3">No Polisi / Driver</th>
                 <th className="py-3 px-3 whitespace-nowrap">Ritase</th>
@@ -1006,6 +1348,29 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         onClick={() => setColDate('')}
                         className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
                         title="Hapus filter tanggal"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </th>
+
+                <th className="px-2 py-2 font-normal normal-case">
+                  <div className="relative flex items-center">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={colWeek}
+                      onChange={(e) => setColWeek(e.target.value)}
+                      placeholder="Cari Week..."
+                      className="w-full min-w-[92px] pl-6 pr-5 py-1 text-[11px] rounded border border-slate-300 bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs"
+                    />
+                    {colWeek && (
+                      <button
+                        type="button"
+                        onClick={() => setColWeek('')}
+                        className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
+                        title="Hapus filter week"
                       >
                         ×
                       </button>
@@ -1353,7 +1718,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
             <tbody className="divide-y divide-slate-800/80 text-slate-300">
               {filteredTransactions.length === 0 ? (
                 <tr>
-                  <td colSpan={16} className="py-8 text-center text-slate-500">
+                  <td colSpan={17} className="py-8 text-center text-slate-500">
                     Tidak ada transaksi yang cocok dengan filter pencarian.
                   </td>
                 </tr>
@@ -1406,6 +1771,27 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                               })} WIB`
                             : '-'}
                         </div>
+                      </td>
+
+                      <td className="py-3 px-3 font-mono-num text-center whitespace-nowrap">
+                        {(() => {
+                          const wkInfo = getTransactionWeekMeta(tx.gateInTime || tx.suratJalanDate);
+                          return wkInfo ? (
+                            <div
+                              className="inline-flex flex-col items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300/80 text-amber-950"
+                              title={wkInfo.fullLabel}
+                            >
+                              <span className="font-bold text-[11px] leading-tight">
+                                Week {wkInfo.weekNumber}
+                              </span>
+                              <span className="text-[9.5px] font-sans text-slate-600 leading-tight">
+                                {wkInfo.rangeShort.slice(0, 13)}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">-</span>
+                          );
+                        })()}
                       </td>
 
                       <td className="py-3 px-3 font-mono-num">

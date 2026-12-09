@@ -1,5 +1,7 @@
 import { ArrivalSchedule, CoalTransaction } from '../types/coal';
 import { extractRitNumberFromText } from './ritUtils';
+import { DEFAULT_SCHEDULE_WEIGHT_KG } from './scheduleWeightUtils';
+import { normalizeSupplierName } from './supplierUtils';
 
 export function mapTransactionStatusToScheduleStatus(
   txStatus: CoalTransaction['status']
@@ -21,6 +23,115 @@ function extractValidDateKey(raw?: string): string {
   if (!raw) return '';
   const key = raw.trim().slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : '';
+}
+
+export function getBackdateScheduleId(txId: string): string {
+  const suffix = (txId || '')
+    .replace(/^tx-backdate-/i, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '-');
+  return `SCH-BD-${suffix || Date.now()}`.slice(0, 128);
+}
+
+export function createScheduleFromBackdateTransaction(
+  tx: CoalTransaction,
+  scheduleId: string = getBackdateScheduleId(tx.id)
+): ArrivalSchedule {
+  const etaDate =
+    extractValidDateKey(tx.scheduledDeliveryDate) ||
+    extractValidDateKey(tx.suratJalanDate) ||
+    extractValidDateKey(tx.gateInTime) ||
+    new Date().toISOString().slice(0, 10);
+  const ritNum = extractRitNumberFromText(tx.ritRemarks || tx.ritCategory) || 1;
+  const nowIso = tx.updatedAt || tx.createdAt || new Date().toISOString();
+
+  return {
+    id: scheduleId,
+    poId: tx.poId,
+    poNumber: tx.poNumber,
+    supplierName: normalizeSupplierName(tx.supplierName) || tx.supplierName,
+    etaDateTime: etaDate,
+    estimatedTonnage: DEFAULT_SCHEDULE_WEIGHT_KG,
+    estimatedTruckCount: 1,
+    originMine: tx.assignedStockpile || tx.unloadingStockpile || 'Stockpile Utama',
+    status: mapTransactionStatusToScheduleStatus(tx.status),
+    remarks:
+      normalizeRitRemarksFormat(tx.ritRemarks) || `PENGIRIMAN BATUBARA RIT KE-${ritNum}`,
+    createdAt: tx.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+/**
+ * Memastikan setiap transaksi rit susulan (tx-backdate-*) yang belum memiliki scheduleId
+ * otomatis dibuatkan & dihubungkan ke jadwal kedatangan agar jumlah jadwal & transaksi PO sinkron.
+ */
+export function ensureBackdateScheduleLinks(
+  schedules: ArrivalSchedule[],
+  transactions: CoalTransaction[],
+  excludedScheduleIds: Set<string> = new Set()
+): {
+  schedules: ArrivalSchedule[];
+  transactions: CoalTransaction[];
+  addedScheduleIds: string[];
+  updatedTransactionIds: string[];
+} {
+  if (transactions.length === 0) {
+    return {
+      schedules,
+      transactions,
+      addedScheduleIds: [],
+      updatedTransactionIds: [],
+    };
+  }
+
+  const existingScheduleIds = new Set(schedules.map((s) => s.id));
+  const addedSchedules: ArrivalSchedule[] = [];
+  const addedScheduleIds: string[] = [];
+  const updatedTransactionIds: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  const nextTransactions = transactions.map((tx) => {
+    const isBackdateTx =
+      tx.id.startsWith('tx-backdate-') && tx.status !== 'REJECTED';
+    if (!isBackdateTx || tx.scheduleId) {
+      return tx;
+    }
+
+    const targetSchId = getBackdateScheduleId(tx.id);
+    if (excludedScheduleIds.has(targetSchId)) {
+      return tx;
+    }
+
+    if (!existingScheduleIds.has(targetSchId)) {
+      const synthesized = createScheduleFromBackdateTransaction(tx, targetSchId);
+      addedSchedules.push(synthesized);
+      addedScheduleIds.push(targetSchId);
+      existingScheduleIds.add(targetSchId);
+    }
+
+    updatedTransactionIds.push(tx.id);
+    return {
+      ...tx,
+      scheduleId: targetSchId,
+      updatedAt: nowIso,
+    };
+  });
+
+  if (addedSchedules.length === 0 && updatedTransactionIds.length === 0) {
+    return {
+      schedules,
+      transactions,
+      addedScheduleIds: [],
+      updatedTransactionIds: [],
+    };
+  }
+
+  return {
+    schedules: [...addedSchedules, ...schedules],
+    transactions: nextTransactions,
+    addedScheduleIds,
+    updatedTransactionIds,
+  };
 }
 
 /**

@@ -34,6 +34,8 @@ import { normalizeSchedulesWeightTo33k } from './utils/scheduleWeightUtils';
 import {
   mapTransactionStatusToScheduleStatus,
   reconcileSchedulesWithTransactions,
+  createScheduleFromBackdateTransaction,
+  ensureBackdateScheduleLinks,
 } from './utils/scheduleSyncUtils';
 import {
   sanitizePurchaseOrdersForRemovedPo,
@@ -280,12 +282,29 @@ export default function App() {
   useEffect(() => {
     const localPos = storageService.getPurchaseOrders();
     const localRawSchs = storageService.getSchedules();
-    const localTxs = storageService.getTransactions();
-    const localReconciled = reconcileSchedulesWithTransactions(localRawSchs, localTxs);
+    const localRawTxs = storageService.getTransactions();
+    const localDeletedSchIds = new Set(storageService.getSyncState().deleteScheduleIds);
+    const backdateLinked = ensureBackdateScheduleLinks(
+      localRawSchs,
+      localRawTxs,
+      localDeletedSchIds
+    );
+    const localTxs = backdateLinked.transactions;
+    if (backdateLinked.updatedTransactionIds.length > 0) {
+      storageService.saveTransactions(localTxs);
+      storageService.markLocalUpserts('transaction', backdateLinked.updatedTransactionIds);
+    }
+    const localReconciled = reconcileSchedulesWithTransactions(
+      backdateLinked.schedules,
+      localTxs
+    );
     const localSchs = localReconciled.items;
-    if (localReconciled.changedIds.length > 0) {
+    const localSchUpserts = Array.from(
+      new Set([...backdateLinked.addedScheduleIds, ...localReconciled.changedIds])
+    );
+    if (localSchUpserts.length > 0) {
       storageService.saveSchedules(localSchs);
-      storageService.markLocalUpserts('schedule', localReconciled.changedIds);
+      storageService.markLocalUpserts('schedule', localSchUpserts);
     }
 
     setPurchaseOrders(localPos);
@@ -371,8 +390,17 @@ export default function App() {
       const txMerge = storageService.mergeCloudCollection('transaction', cloudTxNorm.items, latestLocalTxs);
 
       const nextPosMerged = sortPos(poMerge.merged);
-      const nextTxsMerged = sortTransactions(txMerge.merged);
-      const schReconciled = reconcileSchedulesWithTransactions(schMerge.merged, nextTxsMerged);
+      const deletedSchIdSet = new Set(storageService.getSyncState().deleteScheduleIds);
+      const backdateLinked = ensureBackdateScheduleLinks(
+        schMerge.merged,
+        sortTransactions(txMerge.merged),
+        deletedSchIdSet
+      );
+      const nextTxsMerged = sortTransactions(backdateLinked.transactions);
+      const schReconciled = reconcileSchedulesWithTransactions(
+        backdateLinked.schedules,
+        nextTxsMerged
+      );
       const nextSchsMerged = sortSchedules(schReconciled.items);
 
       setPurchaseOrders(nextPosMerged);
@@ -397,13 +425,20 @@ export default function App() {
         storageService.markLocalUpserts('po', cloudPoNorm.changedIds);
       }
       const allSchUpsertIds = Array.from(
-        new Set([...cloudSchChangedIds, ...schReconciled.changedIds])
+        new Set([
+          ...cloudSchChangedIds,
+          ...backdateLinked.addedScheduleIds,
+          ...schReconciled.changedIds,
+        ])
       );
       if (allSchUpsertIds.length > 0) {
         storageService.markLocalUpserts('schedule', allSchUpsertIds);
       }
-      if (cloudTxNorm.changedIds.length > 0) {
-        storageService.markLocalUpserts('transaction', cloudTxNorm.changedIds);
+      const allTxUpsertIds = Array.from(
+        new Set([...cloudTxNorm.changedIds, ...backdateLinked.updatedTransactionIds])
+      );
+      if (allTxUpsertIds.length > 0) {
+        storageService.markLocalUpserts('transaction', allTxUpsertIds);
       }
       if (cloudPoClean.removedIds.length > 0) {
         storageService.markLocalDeletes('po', cloudPoClean.removedIds);
@@ -486,16 +521,30 @@ export default function App() {
             const cleaned = sanitizeTransactionsForRemovedPo(nextTxs);
             const norm = normalizeTransactionsSupplier(cleaned.items);
             const { merged } = storageService.mergeCloudCollection('transaction', norm.items, latestLocal);
-            const sorted = sortTransactions(merged);
+            const latestSchs = storageService.getSchedules();
+            const deletedSchIds = new Set(storageService.getSyncState().deleteScheduleIds);
+            const backdateLinked = ensureBackdateScheduleLinks(
+              latestSchs,
+              sortTransactions(merged),
+              deletedSchIds
+            );
+            const sorted = sortTransactions(backdateLinked.transactions);
             setTransactions(sorted);
             storageService.saveTransactions(sorted);
-            const latestSchs = storageService.getSchedules();
-            const reconciled = reconcileSchedulesWithTransactions(latestSchs, sorted);
-            if (reconciled.changedIds.length > 0) {
+            if (backdateLinked.updatedTransactionIds.length > 0) {
+              storageService.markLocalUpserts('transaction', backdateLinked.updatedTransactionIds);
+            }
+            const reconciled = reconcileSchedulesWithTransactions(backdateLinked.schedules, sorted);
+            const schUpserts = Array.from(
+              new Set([...backdateLinked.addedScheduleIds, ...reconciled.changedIds])
+            );
+            if (schUpserts.length > 0) {
               const sortedSchs = sortSchedules(reconciled.items);
               setSchedules(sortedSchs);
               storageService.saveSchedules(sortedSchs);
-              storageService.markLocalUpserts('schedule', reconciled.changedIds);
+              storageService.markLocalUpserts('schedule', schUpserts);
+              void flushPendingCloudSync();
+            } else if (backdateLinked.updatedTransactionIds.length > 0) {
               void flushPendingCloudSync();
             }
           },
@@ -2395,13 +2444,13 @@ export default function App() {
     });
   };
 
-  // Shortcut Input Rit Susulan (Backdate) — langsung COMPLETED, update PO, Firebase & Google Sheets
+  // Shortcut Input Rit Susulan (Backdate) — langsung COMPLETED, buat jadwal terkait, update PO, Firebase & Google Sheets
   const handleCreateBackdateTransaction = async (newTx: CoalTransaction) => {
     if (!requireRole('ADMIN')) return;
 
     const nowIso = new Date().toISOString();
     const resolvedRit = resolveTransactionRitInfo(newTx, [newTx, ...transactions], schedules);
-    const finalTx: CoalTransaction = {
+    const provisionalTx: CoalTransaction = {
       ...newTx,
       status: 'COMPLETED',
       ritCategory: newTx.ritCategory || resolvedRit.ritCategory,
@@ -2410,11 +2459,28 @@ export default function App() {
       updatedAt: nowIso,
     };
 
+    const linkedSchedule = provisionalTx.scheduleId
+      ? schedules.find((s) => s.id === provisionalTx.scheduleId) || null
+      : createScheduleFromBackdateTransaction(provisionalTx);
+
+    const finalTx: CoalTransaction = {
+      ...provisionalTx,
+      scheduleId: linkedSchedule ? linkedSchedule.id : provisionalTx.scheduleId,
+    };
+
     const updatedTxs = [finalTx, ...transactions].sort((a, b) => {
       const tA = new Date(a.gateInTime || a.createdAt || 0).getTime();
       const tB = new Date(b.gateInTime || b.createdAt || 0).getTime();
       return tB - tA;
     });
+
+    const updatedSchs = linkedSchedule
+      ? [linkedSchedule, ...schedules.filter((s) => s.id !== linkedSchedule.id)].sort((a, b) => {
+          const tA = new Date(a.createdAt || a.etaDateTime || 0).getTime();
+          const tB = new Date(b.createdAt || b.etaDateTime || 0).getTime();
+          return tB - tA;
+        })
+      : schedules;
 
     const nettoKgAdded = finalTx.nettoWeight || Math.round((finalTx.nettoTons || 0) * 1000);
     const targetPoId = finalTx.poId;
@@ -2437,12 +2503,17 @@ export default function App() {
     );
 
     storageService.markLocalUpserts('transaction', [finalTx.id]);
+    if (linkedSchedule) {
+      storageService.markLocalUpserts('schedule', [linkedSchedule.id]);
+    }
     if (targetPo) {
       storageService.markLocalUpserts('po', [targetPoId]);
     }
     setTransactions(updatedTxs);
+    setSchedules(updatedSchs);
     setPurchaseOrders(updatedPos);
     storageService.saveTransactions(updatedTxs);
+    storageService.saveSchedules(updatedSchs);
     storageService.savePurchaseOrders(updatedPos);
     const nextLogs = appendLocalAuditLog(auditEntry);
 
@@ -2451,11 +2522,15 @@ export default function App() {
       () =>
         simotubaFirestoreService.saveTransactionBundle({
           transaction: finalTx,
+          schedule: linkedSchedule,
           po: updatedPo,
         }),
       `Rit Susulan ${finalTx.vehiclePlate}`,
       () => {
         storageService.markCloudUpsertsAcked('transaction', [finalTx.id]);
+        if (linkedSchedule) {
+          storageService.markCloudUpsertsAcked('schedule', [linkedSchedule.id]);
+        }
         if (updatedPo) {
           storageService.markCloudUpsertsAcked('po', [updatedPo.id]);
         }
@@ -2469,9 +2544,9 @@ export default function App() {
     promptSheetMutation({
       title: `Simpan Rit Susulan (${finalTx.vehiclePlate}) ke Google Sheets?`,
       description: `Menyimpan rit susulan tanggal ${txDateDisplay} (${finalTx.supplierName} · PO ${finalTx.poNumber} · +${nettoKgAdded.toLocaleString('id-ID')} kg) ke Google Spreadsheet.`,
-      affectedTabs: [SHEET_TABS.TRANSACTIONS, SHEET_TABS.PO, SHEET_TABS.AUDIT],
+      affectedTabs: [SHEET_TABS.TRANSACTIONS, SHEET_TABS.SCHEDULES, SHEET_TABS.PO, SHEET_TABS.AUDIT],
       nextPos: updatedPos,
-      nextSchs: schedules,
+      nextSchs: updatedSchs,
       nextTxs: updatedTxs,
       nextLogs,
     });
