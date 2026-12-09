@@ -208,8 +208,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       } else {
         setColPlateDriver(target.vehiclePlate || '');
       }
-      onClearInitialEditTxId?.();
     }
+    onClearInitialEditTxId?.();
   }, [initialEditTxId, transactions, canEditTransactions, onUpdateTransaction]);
 
   const handleSaveEdit = (e: React.FormEvent) => {

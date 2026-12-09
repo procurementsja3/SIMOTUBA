@@ -101,8 +101,10 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [selectedTxId, setSelectedTxId] = useState<string | undefined>(undefined);
+  const [pendingTransactionEditId, setPendingTransactionEditId] = useState<string | undefined>(undefined);
   const [selectedScheduleForGateIn, setSelectedScheduleForGateIn] = useState<ArrivalSchedule | null>(null);
   const [printingTx, setPrintingTx] = useState<CoalTransaction | null>(null);
+  const mainScrollRef = React.useRef<HTMLDivElement | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
@@ -127,6 +129,12 @@ export default function App() {
       console.warn('Storage:', e);
     }
   }, []);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   const toastTimerRef = React.useRef<number | null>(null);
 
@@ -2876,13 +2884,26 @@ export default function App() {
     });
   };
 
+  const handleSelectMainTab = (tab: ActiveTab) => {
+    setSelectedTxId(undefined);
+    setPendingTransactionEditId(undefined);
+    setSelectedScheduleStatusFilter(null);
+    setSelectedPoForSchedule(null);
+    setSelectedScheduleForGateIn(null);
+    setActiveTab(tab);
+  };
+
   const handleNavigateWithFilter = (tab: ActiveTab, filterId?: string) => {
     if (tab === 'schedules') {
-      if (filterId) {
-        setSelectedScheduleStatusFilter(filterId);
-      }
-    } else if (filterId) {
-      setSelectedTxId(filterId);
+      setSelectedTxId(undefined);
+      setPendingTransactionEditId(undefined);
+      setSelectedScheduleStatusFilter(filterId || null);
+    } else if (tab === 'transactions') {
+      setSelectedTxId(undefined);
+      setPendingTransactionEditId(filterId || undefined);
+    } else {
+      setPendingTransactionEditId(undefined);
+      setSelectedTxId(filterId || undefined);
     }
     setActiveTab(tab);
   };
@@ -2899,7 +2920,7 @@ export default function App() {
       {/* Modern Sidebar with per-section Accordion Toggles & Collapse support */}
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectMainTab}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
         isMobileOpen={isMobileSidebarOpen}
@@ -2908,7 +2929,7 @@ export default function App() {
       />
 
       {/* Main Layout Area: TopHeader + Scrollable Main Content + Footer */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
+      <div ref={mainScrollRef} className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
         <TopHeader
           activeTab={activeTab}
           onToggleSidebarMobile={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
@@ -2918,7 +2939,7 @@ export default function App() {
           onTriggerSync={() => executeSync()}
           isSyncing={isSyncing}
           pendingSheetSync={hasPendingSheetChanges}
-          onOpenSheetsHub={() => setActiveTab('googlesheet')}
+          onOpenSheetsHub={() => handleSelectMainTab('googlesheet')}
           purchaseOrders={purchaseOrders}
           schedules={schedules}
           transactions={transactions}
@@ -3074,8 +3095,8 @@ export default function App() {
               onNavigateToStage={handleNavigateWithFilter}
               onUpdateTransaction={handleUpdateTransaction}
               canEditTransactions={isAdminUser}
-              initialEditTxId={selectedTxId}
-              onClearInitialEditTxId={() => setSelectedTxId(undefined)}
+              initialEditTxId={pendingTransactionEditId}
+              onClearInitialEditTxId={() => setPendingTransactionEditId(undefined)}
             />
           )}
 
@@ -3138,7 +3159,7 @@ export default function App() {
       {/* Mobile Bottom App Navigation Bar (Only on mobile viewport) */}
       <MobileBottomNav
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectMainTab}
         onOpenSidebar={() => setIsMobileSidebarOpen(true)}
         queueCounts={queueCounts}
       />
