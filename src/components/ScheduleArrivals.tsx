@@ -209,12 +209,35 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [detailSchedule, setDetailSchedule] = useState<ArrivalSchedule | null>(null);
   const [inputMode, setInputMode] = useState<'MULTI'>('MULTI');
   const [isPdfDropdownOpen, setIsPdfDropdownOpen] = useState(false);
+  const [pdfMenuAlign, setPdfMenuAlign] = useState<'left' | 'right'>('left');
   const [pdfSelectedSupplier, setPdfSelectedSupplier] = useState<string>('ALL');
   const pdfDropdownRef = useRef<HTMLDivElement | null>(null);
   const [isPoPdfDropdownOpen, setIsPoPdfDropdownOpen] = useState(false);
+  const [poMenuAlign, setPoMenuAlign] = useState<'left' | 'right'>('left');
   const [poExportScope, setPoExportScope] = useState<SchedulePdfExportScope>('ALL_STATUS');
   const [poExportSearch, setPoExportSearch] = useState('');
   const poPdfDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const computeDropdownAlign = (
+    triggerWrapper: HTMLDivElement | null,
+    menuWidth: number
+  ): 'left' | 'right' => {
+    if (!triggerWrapper || typeof window === 'undefined') return 'left';
+    const triggerRect = triggerWrapper.getBoundingClientRect();
+    const containerEl = triggerWrapper.closest('main');
+    const containerRect = containerEl
+      ? containerEl.getBoundingClientRect()
+      : { left: 0, right: window.innerWidth };
+    const maxRight = Math.min(containerRect.right, window.innerWidth) - 8;
+    const minLeft = Math.max(containerRect.left, 0) + 8;
+    const fitsLeftAligned = triggerRect.left + menuWidth <= maxRight;
+    const fitsRightAligned = triggerRect.right - menuWidth >= minLeft;
+    if (fitsLeftAligned) return 'left';
+    if (fitsRightAligned) return 'right';
+    return maxRight - triggerRect.left >= triggerRect.right - minLeft
+      ? 'left'
+      : 'right';
+  };
 
   useEffect(() => {
     if (!detailSchedule) return;
@@ -329,7 +352,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const [colSearchSupplier, setColSearchSupplier] = useState('');
   const [colSearchStatus, setColSearchStatus] = useState('');
   const [colSearchRemarks, setColSearchRemarks] = useState('');
-  const [isSupplierBreakdownOpen, setIsSupplierBreakdownOpen] = useState(true);
+  const [isSupplierBreakdownOpen, setIsSupplierBreakdownOpen] = useState(false);
 
   const isAnyColFilterActive = Boolean(
     colSearchId ||
@@ -2299,7 +2322,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             <button
               type="button"
               disabled={pdfAllStatusTotalCount === 0}
-              onClick={() => setIsPdfDropdownOpen((prev) => !prev)}
+              onClick={() => {
+                setIsPoPdfDropdownOpen(false);
+                setIsPdfDropdownOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setPdfMenuAlign(computeDropdownAlign(pdfDropdownRef.current, 370));
+                  }
+                  return next;
+                });
+              }}
               aria-expanded={isPdfDropdownOpen}
               aria-haspopup="menu"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
@@ -2325,19 +2357,33 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             {isPdfDropdownOpen && pdfAllStatusTotalCount > 0 && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-[340px] sm:w-[370px] max-h-[82vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-2 z-40 space-y-1.5"
+                className={`max-sm:fixed max-sm:inset-x-3 max-sm:top-24 max-sm:w-auto max-sm:max-h-[75vh] sm:absolute sm:top-full sm:mt-1.5 sm:w-[370px] sm:max-w-[calc(100vw-24px)] max-h-[82vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-2.5 z-40 space-y-1.5 ${
+                  pdfMenuAlign === 'right'
+                    ? 'sm:right-0 sm:left-auto'
+                    : 'sm:left-0 sm:right-auto'
+                }`}
               >
-                <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 flex items-center justify-between">
+                <div className="px-1.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 flex items-center justify-between gap-2">
                   <span>Pilih Data Rekap PDF</span>
-                  {pdfSelectedSupplier !== 'ALL' && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {pdfSelectedSupplier !== 'ALL' && (
+                      <button
+                        type="button"
+                        onClick={() => setPdfSelectedSupplier('ALL')}
+                        className="text-[10px] font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer normal-case"
+                      >
+                        Reset Supplier
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setPdfSelectedSupplier('ALL')}
-                      className="text-[10px] font-bold text-amber-800 hover:text-amber-950 underline cursor-pointer normal-case"
+                      onClick={() => setIsPdfDropdownOpen(false)}
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      aria-label="Tutup menu download rekap jadwal"
                     >
-                      Reset Supplier
+                      <X className="w-3.5 h-3.5" />
                     </button>
-                  )}
+                  </div>
                 </div>
 
                 {/* Filter Cakupan Supplier Terdaftar untuk Semua Model Download */}
@@ -2555,7 +2601,16 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             <button
               type="button"
               disabled={pdfSchedulesByPo.length === 0}
-              onClick={() => setIsPoPdfDropdownOpen((prev) => !prev)}
+              onClick={() => {
+                setIsPdfDropdownOpen(false);
+                setIsPoPdfDropdownOpen((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setPoMenuAlign(computeDropdownAlign(poPdfDropdownRef.current, 390));
+                  }
+                  return next;
+                });
+              }}
               aria-expanded={isPoPdfDropdownOpen}
               aria-haspopup="menu"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
@@ -2584,7 +2639,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
             {isPoPdfDropdownOpen && pdfSchedulesByPo.length > 0 && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-[340px] sm:w-[390px] max-h-[82vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-2.5 z-40 space-y-2"
+                className={`max-sm:fixed max-sm:inset-x-3 max-sm:top-24 max-sm:w-auto max-sm:max-h-[75vh] sm:absolute sm:top-full sm:mt-1.5 sm:w-[390px] sm:max-w-[calc(100vw-24px)] max-h-[82vh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg ring-1 ring-slate-900/5 p-2.5 z-40 space-y-2 ${
+                  poMenuAlign === 'right'
+                    ? 'sm:right-0 sm:left-auto'
+                    : 'sm:left-0 sm:right-auto'
+                }`}
               >
                 <div className="px-1 pb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
                   <div>
