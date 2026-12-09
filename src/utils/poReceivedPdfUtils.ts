@@ -4,6 +4,7 @@ import { ArrivalSchedule, CoalTransaction, PurchaseOrder } from '../types/coal';
 import { formatDisplayTicketNumber } from './ticketUtils';
 import { resolveTransactionRitInfo } from './ritUtils';
 import { getISOWeekInfo } from './weeklySupplierPdfUtils';
+import { calculateDuration, extractTimeOfDay, formatCheckpointDate } from './timeUtils';
 
 export interface ReceivedPoGroupSummary {
   poKey: string;
@@ -30,6 +31,64 @@ const formatTon = (tons: number, digits = 2) =>
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
+
+const formatWibClock = (ts?: string): string => {
+  const tod = extractTimeOfDay(ts);
+  if (!tod) return '-';
+  return `${pad2(tod.hour)}:${pad2(tod.minute)} WIB`;
+};
+
+const formatDurationCompact = (totalSeconds: number): string => {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '-';
+  const totalMins = Math.round(totalSeconds / 60);
+  if (totalMins <= 0) return `${Math.round(totalSeconds)} dtk`;
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hrs > 0) return mins > 0 ? `${hrs}j ${mins}m` : `${hrs}j`;
+  return `${mins} mnt`;
+};
+
+export interface ReceivedTxTimingInfo {
+  jamMasukLabel: string;
+  jamKeluarLabel: string;
+  jamKeluarPdfLabel: string;
+  durationSeconds: number;
+  durationLabel: string;
+}
+
+export function getReceivedTxTimingInfo(tx: CoalTransaction): ReceivedTxTimingInfo {
+  const startTs = tx.gateInTime || tx.weighInTime;
+  const endTs = tx.gateOutTime || (tx.status === 'COMPLETED' ? tx.weighOutTime : undefined);
+
+  const jamMasukLabel = formatWibClock(startTs);
+  const jamKeluarLabel = formatWibClock(endTs);
+
+  let jamKeluarPdfLabel = jamKeluarLabel;
+  if (startTs && endTs && jamKeluarLabel !== '-') {
+    const startDate = formatCheckpointDate(startTs);
+    const endDate = formatCheckpointDate(endTs);
+    if (startDate !== '-' && endDate !== '-' && endDate !== startDate) {
+      jamKeluarPdfLabel = `${jamKeluarLabel}\n(${endDate.slice(0, 5)})`;
+    }
+  }
+
+  const dur = startTs && endTs ? calculateDuration(startTs, endTs) : null;
+  const durationSeconds = dur ? dur.totalSeconds : 0;
+  const durationLabel =
+    durationSeconds > 0
+      ? formatDurationCompact(durationSeconds)
+      : startTs && endTs && jamMasukLabel !== '-' && jamKeluarLabel !== '-'
+        ? '0 mnt'
+        : '-';
+
+  return {
+    jamMasukLabel,
+    jamKeluarLabel,
+    jamKeluarPdfLabel,
+    durationSeconds,
+    durationLabel,
+  };
+}
 
 const getTxReceivedKg = (tx: CoalTransaction): number => {
   if (typeof tx.nettoWeight === 'number' && tx.nettoWeight > 0) return tx.nettoWeight;
@@ -152,7 +211,7 @@ export function exportReceivedPoPdf(params: {
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const marginX = 12;
+  const marginX = 10;
   const contentWidth = pageWidth - marginX * 2;
   const now = new Date();
   const printedAt = `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear()} ${pad2(
@@ -306,6 +365,8 @@ export function exportReceivedPoPdf(params: {
 
     let totalSjKg = 0;
     let totalPoTargetPerRitKg = 0;
+    let totalDurationSec = 0;
+    let timedRitCount = 0;
     const tolLimit = Number(group.matchedPo?.tolerancePercentage || 5);
 
     const bodyRows: (string | { content: string; colSpan?: number; styles?: Record<string, unknown> })[][] =
@@ -314,12 +375,16 @@ export function exportReceivedPoPdf(params: {
         const dt = dtRaw ? new Date(dtRaw) : null;
         const validDt = dt && !Number.isNaN(dt.getTime()) ? dt : null;
         const tglStr = validDt
-          ? `${pad2(validDt.getDate())}/${pad2(validDt.getMonth() + 1)}/${validDt.getFullYear()}\n${pad2(
-              validDt.getHours()
-            )}:${pad2(validDt.getMinutes())} WIB`
+          ? `${pad2(validDt.getDate())}/${pad2(validDt.getMonth() + 1)}/${validDt.getFullYear()}`
           : '-';
         const wkInfo = validDt ? getISOWeekInfo(validDt) : null;
         const weekStr = wkInfo ? `Week ${wkInfo.weekNumber}` : '-';
+
+        const timing = getReceivedTxTimingInfo(tx);
+        if (timing.durationSeconds > 0) {
+          totalDurationSec += timing.durationSeconds;
+          timedRitCount += 1;
+        }
 
         const ritInfo = resolveTransactionRitInfo(tx, allTransactions, schedules);
         const sjKg = Number(tx.suratJalanWeight || 0);
@@ -345,6 +410,9 @@ export function exportReceivedPoPdf(params: {
           String(idx + 1),
           tglStr,
           weekStr,
+          timing.jamMasukLabel,
+          timing.jamKeluarPdfLabel,
+          timing.durationLabel,
           formatDisplayTicketNumber(tx.ticketNumber),
           `${tx.vehiclePlate}\n${tx.driverName || '-'}`,
           ritInfo.ritCategory,
@@ -356,13 +424,18 @@ export function exportReceivedPoPdf(params: {
         ];
       });
 
+    const avgDurStr =
+      timedRitCount > 0
+        ? ` · Rata-rata Durasi ${formatDurationCompact(Math.round(totalDurationSec / timedRitCount))}`
+        : '';
+
     // Subtotal row per PO
     bodyRows.push([
       {
         content: `Total Diterima PO ${group.poNumber} (${group.ritCount} Ritase · Rata-rata ${formatTon(
           group.ritCount > 0 ? group.receivedTonnageTons / group.ritCount : 0
-        )} Ton/Rit · Batas Toleransi ±${tolLimit}%)`,
-        colSpan: 7,
+        )} Ton/Rit${avgDurStr} · Batas Toleransi ±${tolLimit}%)`,
+        colSpan: 10,
         styles: { fontStyle: 'bold', fillColor: [236, 253, 245], textColor: [6, 95, 70] },
       },
       {
@@ -417,6 +490,9 @@ export function exportReceivedPoPdf(params: {
           'No',
           'Tgl Kedatangan',
           'Week',
+          'Jam Masuk',
+          'Jam Keluar',
+          'Durasi Waktu',
           'No. Tiket',
           'No. Polisi / Driver',
           'Ritase',
@@ -429,8 +505,8 @@ export function exportReceivedPoPdf(params: {
       ],
       body: bodyRows,
       styles: {
-        fontSize: 7.4,
-        cellPadding: 2,
+        fontSize: 6.8,
+        cellPadding: 1.5,
         textColor: [15, 23, 42],
         lineColor: [226, 232, 240],
         lineWidth: 0.2,
@@ -440,23 +516,26 @@ export function exportReceivedPoPdf(params: {
         fillColor: [30, 41, 59],
         textColor: [255, 255, 255],
         fontStyle: 'bold',
-        fontSize: 7.2,
+        fontSize: 6.7,
       },
       alternateRowStyles: {
         fillColor: [248, 250, 252],
       },
       columnStyles: {
-        0: { halign: 'center', cellWidth: 9 },
-        1: { cellWidth: 25 },
-        2: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
-        3: { cellWidth: 28 },
-        4: { fontStyle: 'bold', cellWidth: 34 },
-        5: { halign: 'center', cellWidth: 16 },
-        6: { cellWidth: 28 },
-        7: { halign: 'right', cellWidth: 22 },
-        8: { halign: 'right', fontStyle: 'bold', cellWidth: 28 },
-        9: { halign: 'right', cellWidth: 19 },
-        10: { cellWidth: 'auto' },
+        0: { halign: 'center', cellWidth: 8 },
+        1: { cellWidth: 19 },
+        2: { halign: 'center', fontStyle: 'bold', cellWidth: 14.5 },
+        3: { halign: 'center', cellWidth: 17 },
+        4: { halign: 'center', cellWidth: 17 },
+        5: { halign: 'center', fontStyle: 'bold', cellWidth: 17 },
+        6: { cellWidth: 24 },
+        7: { fontStyle: 'bold', cellWidth: 29 },
+        8: { halign: 'center', cellWidth: 12.5 },
+        9: { cellWidth: 23 },
+        10: { halign: 'right', cellWidth: 18 },
+        11: { halign: 'right', fontStyle: 'bold', cellWidth: 24 },
+        12: { halign: 'right', cellWidth: 16 },
+        13: { cellWidth: 'auto' },
       },
     });
 

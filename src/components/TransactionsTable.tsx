@@ -37,6 +37,7 @@ import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
 import {
   buildReceivedPoGroups,
   exportReceivedPoPdf,
+  getReceivedTxTimingInfo,
   ReceivedPoGroupSummary,
 } from '../utils/poReceivedPdfUtils';
 
@@ -666,6 +667,9 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   const csvHeaders = [
     'Tanggal Kedatangan (Pos)',
     'Week',
+    'Jam Masuk (WIB)',
+    'Jam Keluar (WIB)',
+    'Durasi Waktu',
     'No Tiket',
     'No Antrean',
     'Status',
@@ -701,9 +705,13 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       const poTol = getTransactionPoTolerance(tx);
       const poWeightKg = poTol.poWeightKg;
       const wkInfo = getTransactionWeekMeta(tx.gateInTime || tx.suratJalanDate);
+      const timing = getReceivedTxTimingInfo(tx);
       return [
         tx.gateInTime ? new Date(tx.gateInTime).toLocaleDateString('id-ID') : '',
         wkInfo ? `Week ${wkInfo.weekNumber} (${wkInfo.rangeShort})` : '',
+        timing.jamMasukLabel,
+        timing.jamKeluarLabel,
+        timing.durationLabel,
         formatDisplayTicketNumber(tx.ticketNumber),
         tx.queueNumber,
         tx.status,

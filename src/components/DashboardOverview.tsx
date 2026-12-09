@@ -2834,9 +2834,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                 </div>
                                 <div className="text-[10.5px] font-mono-num font-semibold text-emerald-700 mt-1">
                                   {varianceKg < 0
-                                    ? `Kurang ${Math.abs(variancePct).toFixed(2)}% (masih ≤ ${tolPct}%) · Siap Close`
+                                    ? `Kurang ${Math.abs(variancePct).toFixed(2)}% (masih ≤ ${tolPct}%) · PO Closed`
                                     : varianceKg > 0
-                                      ? `Lebih +${variancePct.toFixed(2)}% (masih ≤ ${tolPct}%) · Siap Close`
+                                      ? `Lebih +${variancePct.toFixed(2)}% (masih ≤ ${tolPct}%) · PO Closed`
                                       : 'Tepat 100% QTY PO'}
                                 </div>
                               </div>
