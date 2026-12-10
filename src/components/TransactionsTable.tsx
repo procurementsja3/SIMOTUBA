@@ -173,8 +173,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       driverName: tx.driverName || '',
       driverPhone: tx.driverPhone || '',
       transporterName: tx.transporterName || '',
-      suratJalanNumber: tx.suratJalanNumber || '',
-      suratJalanWeight: tx.suratJalanWeight > 0 ? String(tx.suratJalanWeight) : '',
+      suratJalanNumber: tx.suratJalanNumber || '-',
+      suratJalanWeight: String(Math.max(0, Number(tx.suratJalanWeight) || 0)),
       tarpCondition: tx.tarpCondition || 'BAIK_RAPAT',
       securityNotes: tx.securityNotes || '',
       ritCategory: resolvedRit.ritCategory,
@@ -218,9 +218,27 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     if (!editingTx || !editForm || !onUpdateTransaction) return;
     setEditError(null);
 
-    const nextGross = Number(editForm.grossWeight) || 0;
-    const nextTare = Number(editForm.tareWeight) || 0;
-    const nextSjWeight = Number(editForm.suratJalanWeight) || 0;
+    const cleanPlate = editForm.vehiclePlate.toUpperCase().trim();
+    if (!cleanPlate) {
+      setEditError('Nomor Polisi (Nopol) wajib diisi pada Bagian 1.');
+      return;
+    }
+
+    const parseWeightInput = (raw: string): number => {
+      const normalized = String(raw ?? '').trim().replace(',', '.');
+      if (!normalized) return 0;
+      const num = Number(normalized);
+      return Number.isFinite(num) && num >= 0 ? Math.round(num) : NaN;
+    };
+
+    const nextGross = parseWeightInput(editForm.grossWeight);
+    const nextTare = parseWeightInput(editForm.tareWeight);
+    const nextSjWeight = parseWeightInput(editForm.suratJalanWeight);
+
+    if (Number.isNaN(nextGross) || Number.isNaN(nextTare) || Number.isNaN(nextSjWeight)) {
+      setEditError('Nilai berat timbangan harus berupa angka positif yang valid.');
+      return;
+    }
 
     if (nextTare > 0) {
       const weightValidation = validateWeighOutWeights(nextGross, nextTare);
@@ -230,22 +248,77 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       }
     }
 
-    const nextGateInIso = combineDateAndTimeToIso(editForm.gateInDate, editForm.gateInTime, editingTx.gateInTime) || editingTx.gateInTime;
-    const nextWeighInIso = combineDateAndTimeToIso(editForm.weighInDate, editForm.weighInTime, editingTx.weighInTime || nextGateInIso);
-    const nextUnloadingIso = combineDateAndTimeToIso(editForm.unloadingDate, editForm.unloadingTime, editingTx.unloadingEndTime || nextWeighInIso || nextGateInIso);
-    const nextWeighOutIso = combineDateAndTimeToIso(editForm.weighOutDate, editForm.weighOutTime, editingTx.weighOutTime || nextUnloadingIso || nextGateInIso);
-    const nextGateOutIso = combineDateAndTimeToIso(editForm.gateOutDate, editForm.gateOutTime, editingTx.gateOutTime || nextWeighOutIso || nextGateInIso);
+    const resolveStageIso = (
+      nextDate: string,
+      nextTime: string,
+      originalIso?: string,
+      fallbackIso?: string
+    ): { iso: string | undefined; changed: boolean } => {
+      const origDate = extractLocalDate(originalIso);
+      const origTime = extractLocalTime(originalIso);
+      if (originalIso && nextDate === origDate && nextTime === origTime) {
+        return { iso: originalIso, changed: false };
+      }
+      if (!nextDate && !nextTime) {
+        return { iso: undefined, changed: Boolean(originalIso) };
+      }
+      return {
+        iso: combineDateAndTimeToIso(nextDate, nextTime, originalIso || fallbackIso),
+        changed: true,
+      };
+    };
 
-    const chronoCheck = validateTransactionChronology({
-      gateInTime: nextGateInIso,
-      weighInTime: nextWeighInIso,
-      unloadingEndTime: nextUnloadingIso,
-      weighOutTime: nextWeighOutIso,
-      gateOutTime: nextGateOutIso,
-    });
-    if (!chronoCheck.valid) {
-      setEditError(chronoCheck.error || 'Urutan tanggal/jam tahapan operasional tidak valid.');
+    const gateInResolved = resolveStageIso(editForm.gateInDate, editForm.gateInTime, editingTx.gateInTime);
+    const nextGateInIso = gateInResolved.iso || editingTx.gateInTime;
+    if (!nextGateInIso) {
+      setEditError('Tanggal & Jam Gate In (Pos Security Masuk) wajib diisi pada Bagian 2.');
       return;
+    }
+
+    const weighInResolved = resolveStageIso(
+      editForm.weighInDate,
+      editForm.weighInTime,
+      editingTx.weighInTime,
+      nextGateInIso
+    );
+    const unloadingResolved = resolveStageIso(
+      editForm.unloadingDate,
+      editForm.unloadingTime,
+      editingTx.unloadingEndTime,
+      weighInResolved.iso || nextGateInIso
+    );
+    const weighOutResolved = resolveStageIso(
+      editForm.weighOutDate,
+      editForm.weighOutTime,
+      editingTx.weighOutTime,
+      unloadingResolved.iso || nextGateInIso
+    );
+    const gateOutResolved = resolveStageIso(
+      editForm.gateOutDate,
+      editForm.gateOutTime,
+      editingTx.gateOutTime,
+      weighOutResolved.iso || nextGateInIso
+    );
+
+    const anyTimestampChanged =
+      gateInResolved.changed ||
+      weighInResolved.changed ||
+      unloadingResolved.changed ||
+      weighOutResolved.changed ||
+      gateOutResolved.changed;
+
+    if (anyTimestampChanged) {
+      const chronoCheck = validateTransactionChronology({
+        gateInTime: nextGateInIso,
+        weighInTime: weighInResolved.iso,
+        unloadingEndTime: unloadingResolved.iso,
+        weighOutTime: weighOutResolved.iso,
+        gateOutTime: gateOutResolved.iso,
+      });
+      if (!chronoCheck.valid) {
+        setEditError(chronoCheck.error || 'Urutan tanggal/jam tahapan operasional tidak valid.');
+        return;
+      }
     }
 
     const po = purchaseOrders.find((p) => p.id === editingTx.poId);
@@ -259,11 +332,11 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
 
     const updatedTx: CoalTransaction = {
       ...editingTx,
-      vehiclePlate: editForm.vehiclePlate.toUpperCase().trim() || editingTx.vehiclePlate,
-      driverName: editForm.driverName.trim() || editingTx.driverName,
+      vehiclePlate: cleanPlate,
+      driverName: editForm.driverName.trim() || editingTx.driverName || '-',
       driverPhone: editForm.driverPhone.trim(),
       transporterName: editForm.transporterName.trim(),
-      suratJalanNumber: editForm.suratJalanNumber.trim(),
+      suratJalanNumber: editForm.suratJalanNumber.trim() || editingTx.suratJalanNumber || '-',
       suratJalanWeight: nextSjWeight,
       tarpCondition: editForm.tarpCondition,
       securityNotes: editForm.securityNotes.trim(),
@@ -282,13 +355,13 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       claimPenaltyKg: metrics.nettoWeight > 0 ? metrics.claimPenaltyKg : editingTx.claimPenaltyKg,
       gateInTime: nextGateInIso,
       securityOfficer: editForm.securityOfficer.trim(),
-      weighInTime: nextWeighInIso,
+      weighInTime: weighInResolved.iso,
       weighInOperator: editForm.weighInOperator.trim(),
-      unloadingEndTime: nextUnloadingIso,
+      unloadingEndTime: unloadingResolved.iso,
       unloadingChecker: editForm.unloadingChecker.trim(),
-      weighOutTime: nextWeighOutIso,
+      weighOutTime: weighOutResolved.iso,
       weighOutOperator: editForm.weighOutOperator.trim(),
-      gateOutTime: nextGateOutIso,
+      gateOutTime: gateOutResolved.iso,
       gateOutOfficer: editForm.gateOutOfficer.trim(),
     };
 
@@ -2121,7 +2194,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="space-y-5">
+            <form noValidate onSubmit={handleSaveEdit} className="space-y-5">
               {editError && (
                 <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-900 flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -2203,7 +2276,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                     <input
                       type="number"
                       min={0}
-                      required
+                      step="any"
                       value={editForm.suratJalanWeight}
                       onChange={(e) => setEditForm({ ...editForm, suratJalanWeight: e.target.value })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 font-mono-num focus:outline-none focus:border-amber-500"
@@ -2442,6 +2515,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                     <input
                       type="number"
                       min={0}
+                      step="any"
                       value={editForm.grossWeight}
                       onChange={(e) => setEditForm({ ...editForm, grossWeight: e.target.value })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 font-mono-num focus:outline-none focus:border-amber-500"
@@ -2454,6 +2528,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                     <input
                       type="number"
                       min={0}
+                      step="any"
                       value={editForm.tareWeight}
                       onChange={(e) => setEditForm({ ...editForm, tareWeight: e.target.value })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 font-mono-num focus:outline-none focus:border-amber-500"
@@ -2499,6 +2574,13 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   </div>
                 )}
               </div>
+
+              {editError && (
+                <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs font-semibold text-rose-900 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
 
               {/* Footer */}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
