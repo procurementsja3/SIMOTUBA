@@ -146,10 +146,10 @@ export const QCLabCheck: React.FC<QCLabCheckProps> = ({
         setTotalSulfur(activeTx.labResults.totalSulfur);
         setHgi(activeTx.labResults.hgi || 48);
       } else {
-        setCalorieGAR(activePo?.specs.calorieMin ? activePo.specs.calorieMin + 30 : 4250);
-        setTotalMoisture(activePo?.specs.moistureMax ? Number((activePo.specs.moistureMax - 1).toFixed(1)) : 33.0);
-        setAshContent(activePo?.specs.ashMax ? Number((activePo.specs.ashMax - 0.5).toFixed(1)) : 7.2);
-        setTotalSulfur(activePo?.specs.sulfurMax ? Number((activePo.specs.sulfurMax - 0.1).toFixed(2)) : 0.65);
+        setCalorieGAR(activePo?.specs?.calorieMin ? activePo.specs.calorieMin + 30 : 4250);
+        setTotalMoisture(activePo?.specs?.moistureMax ? Number((activePo.specs.moistureMax - 1).toFixed(1)) : 33.0);
+        setAshContent(activePo?.specs?.ashMax ? Number((activePo.specs.ashMax - 0.5).toFixed(1)) : 7.2);
+        setTotalSulfur(activePo?.specs?.sulfurMax ? Number((activePo.specs.sulfurMax - 0.1).toFixed(2)) : 0.65);
         setHgi(48);
       }
 
@@ -202,20 +202,20 @@ export const QCLabCheck: React.FC<QCLabCheckProps> = ({
   });
 
   // Lab Results
-  const [calorieGAR, setCalorieGAR] = useState<number>(activePo?.specs.calorieMin ? activePo.specs.calorieMin + 30 : 4250);
-  const [totalMoisture, setTotalMoisture] = useState<number>(activePo?.specs.moistureMax ? Number((activePo.specs.moistureMax - 1).toFixed(1)) : 33.0);
-  const [ashContent, setAshContent] = useState<number>(activePo?.specs.ashMax ? Number((activePo.specs.ashMax - 0.5).toFixed(1)) : 7.2);
-  const [totalSulfur, setTotalSulfur] = useState<number>(activePo?.specs.sulfurMax ? Number((activePo.specs.sulfurMax - 0.1).toFixed(2)) : 0.65);
+  const [calorieGAR, setCalorieGAR] = useState<number>(activePo?.specs?.calorieMin ? activePo.specs.calorieMin + 30 : 4250);
+  const [totalMoisture, setTotalMoisture] = useState<number>(activePo?.specs?.moistureMax ? Number((activePo.specs.moistureMax - 1).toFixed(1)) : 33.0);
+  const [ashContent, setAshContent] = useState<number>(activePo?.specs?.ashMax ? Number((activePo.specs.ashMax - 0.5).toFixed(1)) : 7.2);
+  const [totalSulfur, setTotalSulfur] = useState<number>(activePo?.specs?.sulfurMax ? Number((activePo.specs.sulfurMax - 0.1).toFixed(2)) : 0.65);
   const [hgi, setHgi] = useState<number>(48);
 
   // Decision State
   const [decision, setDecision] = useState<'APPROVED' | 'CONDITIONAL_PENALTY' | 'REJECTED'>('APPROVED');
 
   // Evaluate deviations
-  const calorieMin = activePo?.specs.calorieMin || 4200;
-  const moistureMax = activePo?.specs.moistureMax || 34.0;
-  const ashMax = activePo?.specs.ashMax || 8.0;
-  const sulfurMax = activePo?.specs.sulfurMax || 0.8;
+  const calorieMin = activePo?.specs?.calorieMin || 4200;
+  const moistureMax = activePo?.specs?.moistureMax || 34.0;
+  const ashMax = activePo?.specs?.ashMax || 8.0;
+  const sulfurMax = activePo?.specs?.sulfurMax || 0.8;
 
   const isCalorieLow = calorieGAR < calorieMin;
   const isMoistureHigh = totalMoisture > moistureMax;
@@ -225,7 +225,7 @@ export const QCLabCheck: React.FC<QCLabCheckProps> = ({
 
   const handleSimulateFastTest = () => {
     // Generate realistic testing values around PO specs
-    const targetCal = activePo?.specs.calorieMin || 4200;
+    const targetCal = activePo?.specs?.calorieMin || 4200;
     const randomizedCal = targetCal + Math.floor(Math.random() * 80) - 20;
     setCalorieGAR(randomizedCal);
     setTotalMoisture(Number((moistureMax - 0.8 + Math.random() * 1.5).toFixed(1)));
