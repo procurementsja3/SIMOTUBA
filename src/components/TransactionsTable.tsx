@@ -153,15 +153,19 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     weighInDate: string;
     weighInTime: string;
     weighInOperator: string;
+    weighInNotes: string;
     unloadingDate: string;
     unloadingTime: string;
     unloadingChecker: string;
+    unloadingNotes: string;
     weighOutDate: string;
     weighOutTime: string;
     weighOutOperator: string;
+    weighOutNotes: string;
     gateOutDate: string;
     gateOutTime: string;
     gateOutOfficer: string;
+    gateOutNotes: string;
   } | null>(null);
 
   const handleOpenEdit = (tx: CoalTransaction) => {
@@ -188,15 +192,19 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       weighInDate: extractLocalDate(tx.weighInTime),
       weighInTime: extractLocalTime(tx.weighInTime),
       weighInOperator: tx.weighInOperator || '',
+      weighInNotes: tx.weighInNotes || '',
       unloadingDate: extractLocalDate(tx.unloadingEndTime),
       unloadingTime: extractLocalTime(tx.unloadingEndTime),
       unloadingChecker: tx.unloadingChecker || '',
+      unloadingNotes: tx.unloadingNotes || '',
       weighOutDate: extractLocalDate(tx.weighOutTime),
       weighOutTime: extractLocalTime(tx.weighOutTime),
       weighOutOperator: tx.weighOutOperator || '',
+      weighOutNotes: tx.weighOutNotes || '',
       gateOutDate: extractLocalDate(tx.gateOutTime),
       gateOutTime: extractLocalTime(tx.gateOutTime),
       gateOutOfficer: tx.gateOutOfficer || '',
+      gateOutNotes: tx.gateOutNotes || '',
     });
   };
 
@@ -357,12 +365,16 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
       securityOfficer: editForm.securityOfficer.trim(),
       weighInTime: weighInResolved.iso,
       weighInOperator: editForm.weighInOperator.trim(),
+      weighInNotes: editForm.weighInNotes.trim(),
       unloadingEndTime: unloadingResolved.iso,
       unloadingChecker: editForm.unloadingChecker.trim(),
+      unloadingNotes: editForm.unloadingNotes.trim(),
       weighOutTime: weighOutResolved.iso,
       weighOutOperator: editForm.weighOutOperator.trim(),
+      weighOutNotes: editForm.weighOutNotes.trim(),
       gateOutTime: gateOutResolved.iso,
       gateOutOfficer: editForm.gateOutOfficer.trim(),
+      gateOutNotes: editForm.gateOutNotes.trim(),
     };
 
     onUpdateTransaction(updatedTx);
@@ -2166,7 +2178,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            className="bg-white border border-slate-300 rounded-2xl max-w-3xl w-full p-4 sm:p-6 shadow-2xl my-4 sm:my-8 max-h-[92vh] overflow-y-auto text-slate-900"
+            className="bg-white border border-slate-300 rounded-2xl max-w-5xl w-full p-4 sm:p-6 shadow-2xl my-4 sm:my-8 max-h-[92vh] overflow-y-auto text-slate-900"
           >
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4 gap-3">
@@ -2179,7 +2191,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-600 mt-0.5">
-                  Revisi tanggal, jam input operasional (WIB), petugas, data surat jalan, maupun berat timbangan.
+                  Revisi tanggal, jam input operasional (WIB), petugas / team security, keterangan tahapan, data surat jalan, maupun berat timbangan.
                 </p>
               </div>
               <button
@@ -2383,6 +2395,14 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   })()}
                 </div>
 
+                <div className="hidden lg:grid lg:grid-cols-12 gap-2 px-2.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                  <div className="lg:col-span-3">Tahapan Operasional</div>
+                  <div className="lg:col-span-2">Tanggal</div>
+                  <div className="lg:col-span-2">Jam (WIB)</div>
+                  <div className="lg:col-span-2">Team / Petugas</div>
+                  <div className="lg:col-span-3">Keterangan</div>
+                </div>
+
                 <div className="space-y-2.5">
                   {(
                     [
@@ -2391,7 +2411,9 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         dateKey: 'gateInDate' as const,
                         timeKey: 'gateInTime' as const,
                         officerKey: 'securityOfficer' as const,
-                        officerPlaceholder: 'Nama petugas security...',
+                        officerPlaceholder: 'Nama team security...',
+                        notesKey: 'securityNotes' as const,
+                        notesPlaceholder: 'Keterangan Pos Security / Gate In...',
                         required: true,
                       },
                       {
@@ -2400,6 +2422,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         timeKey: 'weighInTime' as const,
                         officerKey: 'weighInOperator' as const,
                         officerPlaceholder: 'Nama operator timbang masuk...',
+                        notesKey: 'weighInNotes' as const,
+                        notesPlaceholder: 'Keterangan timbang masuk...',
                         required: false,
                       },
                       {
@@ -2408,6 +2432,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         timeKey: 'unloadingTime' as const,
                         officerKey: 'unloadingChecker' as const,
                         officerPlaceholder: 'Nama operator bongkar...',
+                        notesKey: 'unloadingNotes' as const,
+                        notesPlaceholder: 'Keterangan bongkar stockpile...',
                         required: false,
                       },
                       {
@@ -2416,6 +2442,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         timeKey: 'weighOutTime' as const,
                         officerKey: 'weighOutOperator' as const,
                         officerPlaceholder: 'Nama operator timbang keluar...',
+                        notesKey: 'weighOutNotes' as const,
+                        notesPlaceholder: 'Keterangan timbang keluar...',
                         required: false,
                       },
                       {
@@ -2424,19 +2452,21 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         timeKey: 'gateOutTime' as const,
                         officerKey: 'gateOutOfficer' as const,
                         officerPlaceholder: 'Nama petugas posko gate out...',
+                        notesKey: 'gateOutNotes' as const,
+                        notesPlaceholder: 'Keterangan Gate Out...',
                         required: false,
                       },
                     ] as const
                   ).map((stage) => (
                     <div
                       key={stage.label}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center bg-white p-2.5 rounded-lg border border-slate-200"
+                      className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center bg-white p-2.5 rounded-lg border border-slate-200"
                     >
-                      <div className="sm:col-span-4 text-xs font-bold text-slate-900">
+                      <div className="sm:col-span-2 lg:col-span-3 text-xs font-bold text-slate-900">
                         {stage.label} {stage.required && <span className="text-rose-600">*</span>}
                       </div>
 
-                      <div className="sm:col-span-3 relative flex items-center">
+                      <div className="lg:col-span-2 relative flex items-center">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2462,7 +2492,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         />
                       </div>
 
-                      <div className="sm:col-span-2 relative flex items-center">
+                      <div className="lg:col-span-2 relative flex items-center">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2488,12 +2518,24 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                         />
                       </div>
 
-                      <div className="sm:col-span-3">
+                      <div className="lg:col-span-2">
                         <input
                           type="text"
+                          aria-label={`Petugas ${stage.label}`}
                           placeholder={stage.officerPlaceholder}
                           value={editForm[stage.officerKey]}
                           onChange={(e) => setEditForm({ ...editForm, [stage.officerKey]: e.target.value })}
+                          className="w-full bg-white border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="lg:col-span-3">
+                        <input
+                          type="text"
+                          aria-label={`Keterangan ${stage.label}`}
+                          placeholder={stage.notesPlaceholder}
+                          value={editForm[stage.notesKey]}
+                          onChange={(e) => setEditForm({ ...editForm, [stage.notesKey]: e.target.value })}
                           className="w-full bg-white border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500"
                         />
                       </div>

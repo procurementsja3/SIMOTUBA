@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import { CoalTransaction, PurchaseOrder, ArrivalSchedule } from '../types/coal';
 import { calculateDuration } from '../utils/timeUtils';
-import { getScheduleRitDetails } from '../utils/ritUtils';
+import { getScheduleRitDetails, resolveTransactionRitInfo } from '../utils/ritUtils';
+import { getISOWeekInfo } from '../utils/weeklySupplierPdfUtils';
 import { evaluatePoQuotaStatus, PoQuotaCheckResult } from '../utils/poQuotaUtils';
 import { TransactionTimelineModal } from './TransactionTimelineModal';
 
@@ -117,8 +118,10 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
   const [giColStatus, setGiColStatus] = useState('');
   // Per-column search filters for Gate Out completed history table
   const [histColDate, setHistColDate] = useState('');
+  const [histColWeek, setHistColWeek] = useState('');
   const [histColPlate, setHistColPlate] = useState('');
   const [histColDriver, setHistColDriver] = useState('');
+  const [histColRitase, setHistColRitase] = useState('');
   const [histColPoSupplier, setHistColPoSupplier] = useState('');
   const [histColNetto, setHistColNetto] = useState('');
   const [histColGateIn, setHistColGateIn] = useState('');
@@ -371,8 +374,10 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
 
   const isAnyHistFilterActive = Boolean(
     histColDate ||
+      histColWeek ||
       histColPlate ||
       histColDriver ||
+      histColRitase ||
       histColPoSupplier ||
       histColNetto ||
       histColGateIn ||
@@ -382,13 +387,22 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
 
   const handleResetHistFilters = () => {
     setHistColDate('');
+    setHistColWeek('');
     setHistColPlate('');
     setHistColDriver('');
+    setHistColRitase('');
     setHistColPoSupplier('');
     setHistColNetto('');
     setHistColGateIn('');
     setHistColGateOut('');
     setHistColDuration('');
+  };
+
+  const getHistWeekMeta = (isoDate?: string) => {
+    if (!isoDate) return null;
+    const parsed = new Date(isoDate);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return getISOWeekInfo(parsed);
   };
 
   const filteredCompletedTrucks = displayedCompletedTrucks.filter((tx) => {
@@ -398,6 +412,13 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
       const isoDate = (tx.gateInTime || '').slice(0, 10).toLowerCase();
       if (!formattedDate.includes(q) && !isoDate.includes(q)) return false;
     }
+    if (histColWeek.trim()) {
+      const q = histColWeek.toLowerCase().trim();
+      const wkInfo = getHistWeekMeta(tx.gateInTime || tx.suratJalanDate);
+      if (!wkInfo) return false;
+      const searchable = `w-${wkInfo.weekNumber} w${wkInfo.weekNumber} week ${wkInfo.weekNumber} minggu ${wkInfo.weekNumber} ${wkInfo.shortLabel} ${wkInfo.rangeShort}`.toLowerCase();
+      if (!searchable.includes(q)) return false;
+    }
     if (histColPlate.trim()) {
       const q = histColPlate.toLowerCase().trim();
       if (!(tx.vehiclePlate || '').toLowerCase().includes(q)) return false;
@@ -405,6 +426,12 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
     if (histColDriver.trim()) {
       const q = histColDriver.toLowerCase().trim();
       if (!(tx.driverName || '').toLowerCase().includes(q)) return false;
+    }
+    if (histColRitase.trim()) {
+      const q = histColRitase.toLowerCase().trim();
+      const ritInfo = resolveTransactionRitInfo(tx, transactions, schedules);
+      const combined = `${ritInfo.ritCategory} rit ${ritInfo.ritNumber} ${ritInfo.ritRemarks}`.toLowerCase();
+      if (!combined.includes(q)) return false;
     }
     if (histColPoSupplier.trim()) {
       const q = histColPoSupplier.toLowerCase().trim();
@@ -446,8 +473,10 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
   }, [
     historyScope,
     histColDate,
+    histColWeek,
     histColPlate,
     histColDriver,
+    histColRitase,
     histColPoSupplier,
     histColNetto,
     histColGateIn,
@@ -693,8 +722,8 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
     setEditScheduleError(null);
   };
 
-  // Notifikasi Proaktif: deteksi PO yang saat ini sudah mengalami kelebihan jumlah rit kirim atau kelebihan Qty PO
-  const poExcessAlerts = useMemo(() => {
+  // Notifikasi Proaktif: evaluasi kuota PO (termasuk kategori batas aman toleransi +/- 5% vs kelebihan)
+  const poQuotaEvaluations = useMemo(() => {
     return purchaseOrders
       .filter((po) => po.status !== 'CLOSED')
       .map((po) =>
@@ -702,9 +731,18 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
           incomingWeightKg: 0,
           incomingRitCount: 0,
         })
-      )
-      .filter((res) => res.hasExcessAlert);
+      );
   }, [purchaseOrders, schedules, transactions]);
+
+  const poExcessAlerts = useMemo(
+    () => poQuotaEvaluations.filter((res) => res.hasExcessAlert),
+    [poQuotaEvaluations]
+  );
+
+  const poWithinToleranceSafeAlerts = useMemo(
+    () => poQuotaEvaluations.filter((res) => res.isWithinToleranceSafe),
+    [poQuotaEvaluations]
+  );
 
   const parseSuratJalanWeightInput = (
     raw: string | number
@@ -962,7 +1000,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
       {/* ======================================================== */}
       {subTab === 'GATE_IN' && (
         <div className="space-y-6">
-          {/* NOTIFIKASI PERINGATAN POSKO: KELEBIHAN RIT KIRIM & QTY PO SUPPLIER */}
+          {/* NOTIFIKASI PERINGATAN POSKO: KELEBIHAN RIT KIRIM & QTY PO (> +5%) */}
           {poExcessAlerts.length > 0 && (
             <div className="bg-rose-50 border-2 border-rose-400 rounded-xl p-4 shadow-sm space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-rose-200">
@@ -972,7 +1010,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                   </div>
                   <div>
                     <h3 className="text-xs sm:text-sm font-black text-rose-900 uppercase tracking-wide">
-                      Notifikasi Peringatan Posko — Kelebihan Rit Kirim / Qty PO Supplier
+                      Notifikasi Peringatan Posko — Melebihi Batas Rit Kirim / Toleransi Qty PO
                     </h3>
                     <p className="text-[11px] text-rose-800 font-medium">
                       Harap lakukan verifikasi dokumen PO & Surat Jalan sebelum mengizinkan armada masuk gerbang.
@@ -980,7 +1018,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                   </div>
                 </div>
                 <span className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold font-mono-num shadow-2xs">
-                  {poExcessAlerts.length} PO Melebihi Kuota
+                  {poExcessAlerts.length} PO Melebihi Batas
                 </span>
               </div>
 
@@ -1007,7 +1045,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                         )}
                         {(alert.isExcessQty || alert.isScheduledOverQty) && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-600 text-white font-mono-num">
-                            +{((alert.isExcessQty ? alert.excessQtyKg : alert.scheduledExcessQtyKg) / 1000).toFixed(2)} T QTY
+                            +{((alert.isExcessQty ? alert.excessOverToleranceKg : alert.scheduledExcessOverToleranceKg) / 1000).toFixed(2)} T &gt;+{alert.tolerancePct}%
                           </span>
                         )}
                       </div>
@@ -1027,7 +1065,74 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                         Rit Masuk: <strong className="text-slate-900">{alert.recordedRitCount}</strong> / {alert.registeredRitCount} Terdaftar
                       </span>
                       <span>
-                        Qty Masuk+Proses: <strong className="text-slate-900">{alert.currentCommittedKg.toLocaleString('id-ID')} Kg</strong> / {alert.targetQtyKg.toLocaleString('id-ID')} Kg
+                        Qty Masuk+Proses: <strong className="text-slate-900">{alert.currentCommittedKg.toLocaleString('id-ID')} Kg</strong> / Maks +{alert.tolerancePct}%: {alert.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* NOTIFIKASI POSKO KATEGORI AMAN (+/- 5% TOLERANSI PO) */}
+          {poWithinToleranceSafeAlerts.length > 0 && (
+            <div className="bg-emerald-50/90 border border-emerald-300 rounded-xl p-4 shadow-sm space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-200">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-700 shrink-0">
+                    <CheckCircle2 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-black text-emerald-950 uppercase tracking-wide">
+                      Notifikasi Posko — Kategori Masih Dalam Batas Aman (Toleransi ±5%)
+                    </h3>
+                    <p className="text-[11px] text-emerald-800 font-medium">
+                      Realisasi maupun estimasi pengiriman PO berikut masih berada dalam rentang toleransi kontrak ±5% sehingga dinyatakan aman untuk diproses masuk gerbang.
+                    </p>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold font-mono-num shadow-2xs">
+                  {poWithinToleranceSafeAlerts.length} PO Batas Aman
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {poWithinToleranceSafeAlerts.map((safeItem) => (
+                  <div
+                    key={safeItem.poId}
+                    className="p-3 rounded-lg bg-white border border-emerald-300 shadow-2xs space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono text-xs font-black text-emerald-950 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
+                          {safeItem.poNumber}
+                        </span>
+                        <span className="text-xs font-bold text-slate-900 truncate" title={safeItem.supplierName}>
+                          {safeItem.supplierName}
+                        </span>
+                      </div>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono-num whitespace-nowrap">
+                        AMAN · {safeItem.safeToleranceVariancePct > 0 ? '+' : ''}
+                        {safeItem.safeToleranceVariancePct.toFixed(2)}% (±{safeItem.tolerancePct}%)
+                      </span>
+                    </div>
+
+                    <div className="flex items-start gap-1.5 text-[11px] text-emerald-900 font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>
+                        Data aman — masuk kategori masih dalam batas toleransi ±{safeItem.tolerancePct}% dari Target PO (
+                        {safeItem.targetQtyKg.toLocaleString('id-ID')} Kg · Rentang aman{' '}
+                        {safeItem.minAllowedWithToleranceKg.toLocaleString('id-ID')} –{' '}
+                        {safeItem.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg).
+                      </span>
+                    </div>
+
+                    <div className="pt-1 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-600 font-mono-num">
+                      <span>
+                        Rit Masuk: <strong className="text-slate-900">{safeItem.recordedRitCount}</strong> / {safeItem.registeredRitCount} Terdaftar
+                      </span>
+                      <span>
+                        Qty Referensi: <strong className="text-emerald-800">{safeItem.safeToleranceReferenceKg.toLocaleString('id-ID')} Kg</strong> / Maks {safeItem.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg
                       </span>
                     </div>
                   </div>
@@ -1183,15 +1288,23 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                               Lebih +{schQuotaCheck.excessRitCount} Rit
                             </span>
                           )}
-                          {schQuotaCheck?.isExcessQty && (
+                          {schQuotaCheck?.isExcessQty ? (
                             <span
                               className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-800 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded font-mono-num"
-                              title={`Total proyeksi melebihi Qty PO ${schQuotaCheck.targetQtyKg.toLocaleString('id-ID')} Kg`}
+                              title={`Total proyeksi (${schQuotaCheck.projectedTotalKg.toLocaleString('id-ID')} Kg) melebihi batas toleransi +${schQuotaCheck.tolerancePct}% (${schQuotaCheck.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg)`}
                             >
                               <AlertTriangle className="w-3 h-3 text-rose-600 shrink-0" />
-                              Lebih Qty +{(schQuotaCheck.excessQtyKg / 1000).toFixed(2)} T
+                              Lebih &gt;+{schQuotaCheck.tolerancePct}% (+{(schQuotaCheck.excessOverToleranceKg / 1000).toFixed(2)} T)
                             </span>
-                          )}
+                          ) : schQuotaCheck?.isWithinToleranceSafe ? (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-100 border border-emerald-300 px-1.5 py-0.5 rounded font-mono-num"
+                              title={`Total proyeksi masih dalam batas aman toleransi ±${schQuotaCheck.tolerancePct}% (${schQuotaCheck.minAllowedWithToleranceKg.toLocaleString('id-ID')} – ${schQuotaCheck.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg)`}
+                            >
+                              <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                              Aman (±{schQuotaCheck.tolerancePct}%: {schQuotaCheck.qtyVariancePct > 0 ? '+' : ''}{schQuotaCheck.qtyVariancePct.toFixed(2)}%)
+                            </span>
+                          ) : null}
                         </div>
                       </div>
 
@@ -2088,8 +2201,10 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                   <thead className="bg-slate-950 text-slate-400 font-semibold uppercase text-[11px] border-b border-slate-800">
                     <tr>
                       <th className="py-2.5 px-3">Tanggal</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap">Week</th>
                       <th className="py-2.5 px-3">Nopol</th>
                       <th className="py-2.5 px-3">Driver</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap">Ritase</th>
                       <th className="py-2.5 px-3">PO &amp; Supplier</th>
                       <th className="py-2.5 px-3">Netto Final</th>
                       <th className="py-2.5 px-3">Masuk Gerbang</th>
@@ -2115,6 +2230,28 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                               onClick={() => setHistColDate('')}
                               className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
                               title="Hapus filter tanggal"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      </th>
+                      <th className="px-2 py-2 font-normal normal-case">
+                        <div className="relative flex items-center">
+                          <Search className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={histColWeek}
+                            onChange={(e) => setHistColWeek(e.target.value)}
+                            placeholder="Cari Week..."
+                            className="w-full min-w-[90px] pl-6 pr-5 py-1 text-[11px] rounded border border-slate-300 bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs"
+                          />
+                          {histColWeek && (
+                            <button
+                              type="button"
+                              onClick={() => setHistColWeek('')}
+                              className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
+                              title="Hapus filter week"
                             >
                               ×
                             </button>
@@ -2159,6 +2296,28 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                               onClick={() => setHistColDriver('')}
                               className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
                               title="Hapus filter driver"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      </th>
+                      <th className="px-2 py-2 font-normal normal-case">
+                        <div className="relative flex items-center">
+                          <Search className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={histColRitase}
+                            onChange={(e) => setHistColRitase(e.target.value)}
+                            placeholder="Cari Rit..."
+                            className="w-full min-w-[85px] pl-6 pr-5 py-1 text-[11px] rounded border border-slate-300 bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs"
+                          />
+                          {histColRitase && (
+                            <button
+                              type="button"
+                              onClick={() => setHistColRitase('')}
+                              className="absolute right-1 text-slate-400 hover:text-slate-700 text-xs px-0.5 cursor-pointer"
+                              title="Hapus filter ritase"
                             >
                               ×
                             </button>
@@ -2295,7 +2454,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                   <tbody className="divide-y divide-slate-800 text-slate-300 font-mono-num">
                     {filteredCompletedTrucks.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-6 px-3 text-center font-sans text-xs text-slate-500 space-y-2">
+                        <td colSpan={11} className="py-6 px-3 text-center font-sans text-xs text-slate-500 space-y-2">
                           <div>Tidak ada data riwayat armada yang sesuai dengan filter pencarian.</div>
                           {isAnyHistFilterActive && (
                             <button
@@ -2311,6 +2470,14 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                     ) : (
                     paginatedCompletedTrucks.map((tx) => {
                       const dur = calculateDuration(tx.gateInTime, tx.gateOutTime);
+                      const wkInfo = getHistWeekMeta(tx.gateInTime || tx.suratJalanDate);
+                      const ritInfo = resolveTransactionRitInfo(tx, transactions, schedules);
+                      const ritBadgeClass =
+                        ritInfo.ritNumber === 1
+                          ? 'bg-amber-50 text-amber-900 border-amber-300'
+                          : ritInfo.ritNumber === 2
+                            ? 'bg-sky-50 text-sky-900 border-sky-300'
+                            : 'bg-indigo-50 text-indigo-900 border-indigo-300';
                       return (
                         <tr key={tx.id} className="hover:bg-slate-800/40 transition-colors">
                           <td className="py-2.5 px-3 text-slate-300 font-mono whitespace-nowrap">
@@ -2319,8 +2486,33 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                               {new Date(tx.gateInTime).toLocaleDateString('id-ID')}
                             </span>
                           </td>
+                          <td className="py-2.5 px-3 font-mono-num text-center whitespace-nowrap">
+                            {wkInfo ? (
+                              <div
+                                className="inline-flex flex-col items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300/80 text-amber-950"
+                                title={wkInfo.fullLabel}
+                              >
+                                <span className="font-bold text-[11px] leading-tight">
+                                  Week {wkInfo.weekNumber}
+                                </span>
+                                <span className="text-[9.5px] font-sans text-slate-600 leading-tight">
+                                  {wkInfo.rangeShort.slice(0, 13)}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">-</span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3 font-bold text-amber-400 whitespace-nowrap">{tx.vehiclePlate}</td>
                           <td className="py-2.5 px-3 font-sans text-slate-200">{tx.driverName}</td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2 py-0.5 text-[11px] font-bold rounded border font-mono-num ${ritBadgeClass}`}
+                              title={ritInfo.ritRemarks}
+                            >
+                              {ritInfo.ritCategory}
+                            </span>
+                          </td>
                           <td className="py-2.5 px-3 font-sans text-slate-400 max-w-[200px]">
                             <div className="font-mono text-[10px] font-bold text-amber-700">{tx.poNumber}</div>
                             <div className="truncate">{tx.supplierName}</div>
@@ -2609,7 +2801,11 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                           <span className="text-[10px] font-bold uppercase text-slate-600">Status Qty PO Supplier</span>
                           {activeFormQuotaCheck.isExcessQty ? (
                             <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold font-mono-num">
-                              +{(activeFormQuotaCheck.excessQtyKg / 1000).toFixed(2)} T LEBIH
+                              +{(activeFormQuotaCheck.excessOverToleranceKg / 1000).toFixed(2)} T (&gt;+{activeFormQuotaCheck.tolerancePct}%)
+                            </span>
+                          ) : activeFormQuotaCheck.isWithinQtyTolerance ? (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold font-mono-num">
+                              Aman (±{activeFormQuotaCheck.tolerancePct}%)
                             </span>
                           ) : (
                             <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-bold">
@@ -2625,7 +2821,9 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                         </div>
                         {activeFormQuotaCheck.isExcessQty && (
                           <div className="text-[10px] font-bold text-rose-700 font-mono-num mt-0.5">
-                            Kelebihan: +{activeFormQuotaCheck.excessQtyKg.toLocaleString('id-ID')} Kg (+{(activeFormQuotaCheck.excessQtyKg / 1000).toFixed(2)} Ton)
+                            Melebihi toleransi +{activeFormQuotaCheck.tolerancePct}% sebesar +
+                            {activeFormQuotaCheck.excessOverToleranceKg.toLocaleString('id-ID')} Kg (Maks:{' '}
+                            {activeFormQuotaCheck.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg)
                           </div>
                         )}
                       </div>
@@ -2640,17 +2838,34 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
-                    <span className="font-bold flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      <span>Cek Kuota PO & Rit Kirim Aman</span>
-                    </span>
+                  <div className="px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>
+                          {activeFormQuotaCheck.isWithinToleranceSafe
+                            ? `Data Aman — Masih Dalam Batas Toleransi ±${activeFormQuotaCheck.tolerancePct}%`
+                            : 'Cek Kuota PO & Rit Kirim Aman'}
+                        </span>
+                      </span>
+                      {activeFormQuotaCheck.isWithinToleranceSafe && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-bold font-mono-num">
+                          {activeFormQuotaCheck.qtyVariancePct > 0 ? '+' : ''}
+                          {activeFormQuotaCheck.qtyVariancePct.toFixed(2)}% vs Target PO
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-3 font-mono-num text-[11px]">
                       <span>
                         Rit: <strong>{activeFormQuotaCheck.projectedRitCount}</strong>/{activeFormQuotaCheck.registeredRitCount} Terdaftar
                       </span>
                       <span>
                         Qty Proyeksi: <strong>{activeFormQuotaCheck.projectedTotalKg.toLocaleString('id-ID')}</strong> / {activeFormQuotaCheck.targetQtyKg.toLocaleString('id-ID')} Kg
+                        {activeFormQuotaCheck.maxAllowedWithToleranceKg > 0 && (
+                          <span className="text-emerald-700">
+                            {' '}(Maks +{activeFormQuotaCheck.tolerancePct}%: {activeFormQuotaCheck.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg)
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>
@@ -3034,7 +3249,7 @@ export const PosSecurity: React.FC<PosSecurityProps> = ({
                     Ritase: <strong>{pendingExcessConfirm.check.projectedRitCount} Rit</strong> (Terdaftar: {pendingExcessConfirm.check.registeredRitCount} Rit)
                   </div>
                   <div>
-                    Total Proyeksi Qty: <strong>{pendingExcessConfirm.check.projectedTotalKg.toLocaleString('id-ID')} Kg</strong> (Target PO: {pendingExcessConfirm.check.targetQtyKg.toLocaleString('id-ID')} Kg)
+                    Total Proyeksi Qty: <strong>{pendingExcessConfirm.check.projectedTotalKg.toLocaleString('id-ID')} Kg</strong> (Target PO: {pendingExcessConfirm.check.targetQtyKg.toLocaleString('id-ID')} Kg · Maks Toleransi +{pendingExcessConfirm.check.tolerancePct}%: {pendingExcessConfirm.check.maxAllowedWithToleranceKg.toLocaleString('id-ID')} Kg)
                   </div>
                 </div>
               </div>
