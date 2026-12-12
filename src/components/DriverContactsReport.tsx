@@ -17,6 +17,7 @@ import {
   Save,
   FilterX,
   FileText,
+  Building2,
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -270,12 +271,61 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
     return { totalDrivers, withPhone, withoutPhone, totalArrivals };
   }, [driverRecords]);
 
+  // Rekapitulasi per Vendor (Supplier) untuk kategori Memiliki No. HP & Belum Ada No. HP (urut terbanyak)
+  const vendorPhoneRanking = useMemo(() => {
+    const map = new Map<string, { vendorName: string; withPhone: number; withoutPhone: number }>();
+
+    driverRecords.forEach((driver) => {
+      const hasPhone = Boolean(driver.primaryPhone);
+      driver.suppliers.forEach((sup) => {
+        const cleanSup = sup.trim();
+        if (!cleanSup) return;
+        const entry = map.get(cleanSup) || {
+          vendorName: cleanSup,
+          withPhone: 0,
+          withoutPhone: 0,
+        };
+        if (hasPhone) {
+          entry.withPhone += 1;
+        } else {
+          entry.withoutPhone += 1;
+        }
+        map.set(cleanSup, entry);
+      });
+    });
+
+    const allVendors = Array.from(map.values());
+
+    const withPhoneTop = allVendors
+      .filter((v) => v.withPhone > 0)
+      .sort((a, b) => b.withPhone - a.withPhone || a.vendorName.localeCompare(b.vendorName, 'id'));
+
+    const withoutPhoneTop = allVendors
+      .filter((v) => v.withoutPhone > 0)
+      .sort(
+        (a, b) => b.withoutPhone - a.withoutPhone || a.vendorName.localeCompare(b.vendorName, 'id')
+      );
+
+    return { withPhoneTop, withoutPhoneTop };
+  }, [driverRecords]);
+
   const isFilterActive = Boolean(searchQuery.trim() || phoneFilter !== 'ALL' || supplierFilter);
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setPhoneFilter('ALL');
     setSupplierFilter('');
+  };
+
+  const handleSelectVendorBreakdown = (vendorName: string, targetMode: 'HAS_PHONE' | 'MISSING_PHONE') => {
+    if (supplierFilter === vendorName && phoneFilter === targetMode) {
+      setSupplierFilter('');
+      setPhoneFilter('ALL');
+      return;
+    }
+    setSearchQuery('');
+    setSupplierFilter(vendorName);
+    setPhoneFilter(targetMode);
   };
 
   const handleCopyPhone = async (key: string, phone: string) => {
@@ -481,29 +531,61 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
 
       {/* 4-Column Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-300 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() => setPhoneFilter('ALL')}
+          className={`text-left bg-white rounded-xl p-4 border transition-colors cursor-pointer ${
+            phoneFilter === 'ALL'
+              ? 'border-slate-900 ring-1 ring-slate-900/15'
+              : 'border-slate-300 hover:border-slate-400'
+          }`}
+        >
           <div className="text-xs font-medium text-slate-600">Total Driver Unik</div>
           <div className="text-2xl font-extrabold text-slate-900 font-mono-num mt-1">
             {stats.totalDrivers.toLocaleString('id-ID')}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">Dari seluruh registrasi posko</div>
-        </div>
+        </button>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() => setPhoneFilter((prev) => (prev === 'HAS_PHONE' ? 'ALL' : 'HAS_PHONE'))}
+          className={`text-left rounded-xl p-4 border transition-colors cursor-pointer ${
+            phoneFilter === 'HAS_PHONE'
+              ? 'bg-emerald-50/50 border-emerald-500 ring-1 ring-emerald-500/25'
+              : 'bg-white border-slate-300 hover:border-emerald-400'
+          }`}
+        >
           <div className="text-xs font-medium text-slate-600">Memiliki No. HP</div>
           <div className="text-2xl font-extrabold text-emerald-700 font-mono-num mt-1">
             {stats.withPhone.toLocaleString('id-ID')}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Siap dihubungi / WhatsApp</div>
-        </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {phoneFilter === 'HAS_PHONE' ? 'Filter aktif · klik untuk semua' : 'Siap dihubungi / WhatsApp'}
+          </div>
+        </button>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() =>
+            setPhoneFilter((prev) => (prev === 'MISSING_PHONE' ? 'ALL' : 'MISSING_PHONE'))
+          }
+          className={`text-left rounded-xl p-4 border transition-colors cursor-pointer ${
+            phoneFilter === 'MISSING_PHONE'
+              ? 'bg-amber-50/60 border-amber-500 ring-1 ring-amber-500/25'
+              : 'bg-white border-slate-300 hover:border-amber-400'
+          }`}
+        >
           <div className="text-xs font-medium text-slate-600">Belum Ada No. HP</div>
           <div className="text-2xl font-extrabold text-amber-700 font-mono-num mt-1">
             {stats.withoutPhone.toLocaleString('id-ID')}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Perlu dilengkapi saat kedatangan</div>
-        </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {phoneFilter === 'MISSING_PHONE'
+              ? 'Filter aktif · klik untuk semua'
+              : 'Perlu dilengkapi saat kedatangan'}
+          </div>
+        </button>
 
         <div className="bg-white border border-slate-300 rounded-xl p-4">
           <div className="text-xs font-medium text-slate-600">Total Kedatangan Posko</div>
@@ -513,6 +595,136 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
           <div className="text-[11px] text-slate-500 mt-1">Akumulasi seluruh driver</div>
         </div>
       </div>
+
+      {/* Rekap Vendor Klik-Filter: Memiliki No. HP vs Belum Ada No. HP (Urut Terbanyak) */}
+      {(vendorPhoneRanking.withPhoneTop.length > 0 ||
+        vendorPhoneRanking.withoutPhoneTop.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Kolom Kiri: Vendor dengan Driver Memiliki No. HP Terbanyak */}
+          <div className="bg-white border border-slate-300 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-200 bg-emerald-50/50 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-xs font-extrabold text-slate-900 truncate">
+                    Vendor Memiliki No. HP (Terbanyak)
+                  </h3>
+                  <p className="text-[11px] text-slate-600 truncate">
+                    Klik nama vendor untuk menampilkan daftar drivernya
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold font-mono-num text-emerald-800 shrink-0">
+                {vendorPhoneRanking.withPhoneTop.length} Vendor
+              </span>
+            </div>
+
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+              {vendorPhoneRanking.withPhoneTop.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-slate-500">
+                  Belum ada vendor dengan driver yang memiliki No. HP.
+                </div>
+              ) : (
+                vendorPhoneRanking.withPhoneTop.map((vendor, idx) => {
+                  const isSelected =
+                    supplierFilter === vendor.vendorName && phoneFilter === 'HAS_PHONE';
+                  return (
+                    <button
+                      key={`has-${vendor.vendorName}`}
+                      type="button"
+                      onClick={() => handleSelectVendorBreakdown(vendor.vendorName, 'HAS_PHONE')}
+                      className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-100/80 text-emerald-950 font-bold'
+                          : 'hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[11px] font-mono-num text-slate-400 w-5 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <span className="text-xs font-semibold truncate" title={vendor.vendorName}>
+                          {vendor.vendorName}
+                        </span>
+                      </span>
+                      <span
+                        className={`text-xs font-mono-num font-bold whitespace-nowrap shrink-0 ${
+                          isSelected ? 'text-emerald-900' : 'text-emerald-700'
+                        }`}
+                      >
+                        {vendor.withPhone.toLocaleString('id-ID')} Driver
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Kolom Kanan: Vendor dengan Driver Belum Ada No. HP Terbanyak */}
+          <div className="bg-white border border-slate-300 rounded-xl overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-200 bg-amber-50/60 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 text-amber-700 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-xs font-extrabold text-slate-900 truncate">
+                    Vendor Belum Ada No. HP (Terbanyak)
+                  </h3>
+                  <p className="text-[11px] text-slate-600 truncate">
+                    Klik nama vendor untuk menampilkan daftar drivernya
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold font-mono-num text-amber-800 shrink-0">
+                {vendorPhoneRanking.withoutPhoneTop.length} Vendor
+              </span>
+            </div>
+
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+              {vendorPhoneRanking.withoutPhoneTop.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-slate-500">
+                  Seluruh vendor sudah memiliki data No. HP driver.
+                </div>
+              ) : (
+                vendorPhoneRanking.withoutPhoneTop.map((vendor, idx) => {
+                  const isSelected =
+                    supplierFilter === vendor.vendorName && phoneFilter === 'MISSING_PHONE';
+                  return (
+                    <button
+                      key={`missing-${vendor.vendorName}`}
+                      type="button"
+                      onClick={() =>
+                        handleSelectVendorBreakdown(vendor.vendorName, 'MISSING_PHONE')
+                      }
+                      className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-amber-100/80 text-amber-950 font-bold'
+                          : 'hover:bg-slate-50 text-slate-800'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[11px] font-mono-num text-slate-400 w-5 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <span className="text-xs font-semibold truncate" title={vendor.vendorName}>
+                          {vendor.vendorName}
+                        </span>
+                      </span>
+                      <span
+                        className={`text-xs font-mono-num font-bold whitespace-nowrap shrink-0 ${
+                          isSelected ? 'text-amber-900' : 'text-amber-700'
+                        }`}
+                      >
+                        {vendor.withoutPhone.toLocaleString('id-ID')} Driver
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Search & Filter Bar + Table Card */}
       <div className="bg-white border border-slate-300 rounded-xl overflow-hidden">
