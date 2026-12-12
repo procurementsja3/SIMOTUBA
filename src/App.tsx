@@ -163,8 +163,16 @@ export default function App() {
   const lastCloudErrorToastAtRef = React.useRef<number>(0);
 
   const notifyCloudSyncError = useCallback(
-    (err: unknown, contextLabel: string) => {
+    (err: unknown, contextLabel: string, options?: { silentPermissionToast?: boolean }) => {
       const msg = err instanceof Error ? err.message : String(err);
+      const isPermissionErr =
+        msg.includes('permission-denied') ||
+        msg.includes('Missing or insufficient permissions');
+
+      if (options?.silentPermissionToast && isPermissionErr) {
+        return;
+      }
+
       const now = Date.now();
       if (now - lastCloudErrorToastAtRef.current < 20000) return;
 
@@ -173,10 +181,7 @@ export default function App() {
         showToast(
           `Sinkronisasi antar-PC tertahan (${contextLabel}): daftarkan domain "${window.location.hostname}" di Firebase Authorized Domains (simotuba-bb).`
         );
-      } else if (
-        msg.includes('permission-denied') ||
-        msg.includes('Missing or insufficient permissions')
-      ) {
+      } else if (isPermissionErr) {
         lastCloudErrorToastAtRef.current = now;
         showToast(
           `Sinkronisasi antar-PC ditolak Firestore (${contextLabel}): periksa Firestore Rules di project simotuba-bb agar mengizinkan akses auth.`
@@ -200,13 +205,18 @@ export default function App() {
   );
 
   const persistToSimotubaFirebase = useCallback(
-    async (op: () => Promise<void>, contextLabel: string, onSuccess?: () => void) => {
+    async (
+      op: () => Promise<void>,
+      contextLabel: string,
+      onSuccess?: () => void,
+      options?: { silentPermissionToast?: boolean }
+    ) => {
       try {
         await op();
         onSuccess?.();
       } catch (err) {
         console.warn(`Firestore sync (${contextLabel}) deferred to local outbox:`, err);
-        notifyCloudSyncError(err, contextLabel);
+        notifyCloudSyncError(err, contextLabel, options);
       }
     },
     [notifyCloudSyncError]
@@ -774,7 +784,8 @@ export default function App() {
       void persistToSimotubaFirebase(
         () => simotubaFirestoreService.saveStockSafetyConfig(cfgToSave),
         'Pengaturan Ketahanan Stok',
-        () => storageService.setPendingSettingsSync({ stockSafety: false })
+        () => storageService.setPendingSettingsSync({ stockSafety: false }),
+        { silentPermissionToast: true }
       );
     };
 
@@ -785,7 +796,8 @@ export default function App() {
       void persistToSimotubaFirebase(
         () => simotubaFirestoreService.saveReadNotifications(idsToSave),
         'Status Notifikasi',
-        () => storageService.setPendingSettingsSync({ readNotifs: false })
+        () => storageService.setPendingSettingsSync({ readNotifs: false }),
+        { silentPermissionToast: true }
       );
     };
 
@@ -847,7 +859,8 @@ export default function App() {
     void persistToSimotubaFirebase(
       () => simotubaFirestoreService.saveAuditLogs([entry]),
       'Log Aktivitas',
-      () => storageService.markCloudUpsertsAcked('audit', [entry.id])
+      () => storageService.markCloudUpsertsAcked('audit', [entry.id]),
+      { silentPermissionToast: true }
     );
     return nextLogs;
   };
@@ -858,7 +871,8 @@ export default function App() {
       void persistToSimotubaFirebase(
         () => simotubaFirestoreService.saveSheetConfig(nextCfg),
         'Konfigurasi Google Sheets',
-        () => storageService.setPendingSettingsSync({ sheetConfig: false })
+        () => storageService.setPendingSettingsSync({ sheetConfig: false }),
+        { silentPermissionToast: true }
       );
     },
     [persistToSimotubaFirebase]
