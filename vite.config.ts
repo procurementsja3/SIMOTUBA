@@ -1,24 +1,39 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { fileURLToPath } from 'url';
+import { defineConfig } from 'vite';
+
+const configDir =
+  typeof import.meta.dirname === 'string'
+    ? import.meta.dirname
+    : path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({ command }) => {
-  const rawBase = process.env.VITE_BASE_PATH?.trim();
+  const hasBaseEnv = typeof process.env.VITE_BASE_PATH === 'string';
+  const rawBase = process.env.VITE_BASE_PATH?.trim() || '';
+  const isHostedCi =
+    process.env.GITHUB_ACTIONS === 'true' ||
+    process.env.VERCEL === '1' ||
+    process.env.NETLIFY === 'true' ||
+    process.env.CF_PAGES === '1';
+
   const base = rawBase
     ? rawBase.endsWith('/')
       ? rawBase
       : `${rawBase}/`
-    : command === 'build'
-      ? './'
-      : '/';
+    : hasBaseEnv || isHostedCi
+      ? '/'
+      : command === 'build'
+        ? './'
+        : '/';
 
   return {
     base,
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(configDir, '.'),
       },
     },
     server: {

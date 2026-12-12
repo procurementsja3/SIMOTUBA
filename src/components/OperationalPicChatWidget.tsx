@@ -326,15 +326,18 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
   useEffect(() => {
     let isUnmounted = false;
 
-    const hydrateViaRest = async () => {
+    const hydrateViaRest = async (): Promise<boolean> => {
       try {
         const res = await fetch('/api/pic-chat/messages');
-        if (!res.ok) return;
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          return false;
+        }
         const data = (await res.json()) as {
           messages?: PicChatMessage[];
           onlineUsers?: OnlinePicParticipant[];
         };
-        if (isUnmounted) return;
+        if (isUnmounted) return false;
         if (Array.isArray(data.messages)) {
           setMessages((prev) => {
             const byId = new Map<string, PicChatMessage>();
@@ -348,8 +351,9 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
         if (Array.isArray(data.onlineUsers)) {
           setOnlineUsers(data.onlineUsers);
         }
+        return true;
       } catch {
-        // Ignore initial fetch errors; WebSocket reconnect handles recovery
+        return false;
       }
     };
 
@@ -422,8 +426,11 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
       }
     };
 
-    hydrateViaRest();
-    connectWebSocket();
+    void hydrateViaRest().then((hasBackend) => {
+      if (!isUnmounted && hasBackend) {
+        connectWebSocket();
+      }
+    });
 
     return () => {
       isUnmounted = true;

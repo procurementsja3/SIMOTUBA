@@ -1,7 +1,53 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+
+declare global {
+  interface Window {
+    __SIMOTUBA_BOOTED__?: boolean;
+    __SIMOTUBA_RECOVER__?: () => void;
+  }
+}
+
+const PRELOAD_RETRY_KEY = 'simotuba_preload_retry_ts';
+
+// Tangani kegagalan chunk dinamis (misal setelah deploy/push baru ke GitHub) agar tidak blank putih
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  try {
+    const now = Date.now();
+    const lastTry = Number(sessionStorage.getItem(PRELOAD_RETRY_KEY) || '0');
+    if (now - lastTry < 20000) return;
+    sessionStorage.setItem(PRELOAD_RETRY_KEY, String(now));
+  } catch {
+    // Ignore sessionStorage errors
+  }
+
+  if (typeof window.__SIMOTUBA_RECOVER__ === 'function') {
+    window.__SIMOTUBA_RECOVER__();
+  } else {
+    window.location.reload();
+  }
+});
+
+const BootMarker: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  useEffect(() => {
+    window.__SIMOTUBA_BOOTED__ = true;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('_v')) {
+        url.searchParams.delete('_v');
+        const cleaned = url.pathname + (url.search || '') + (url.hash || '');
+        window.history.replaceState(null, '', cleaned);
+      }
+    } catch {
+      // Ignore URL cleanup errors
+    }
+  }, []);
+
+  return <>{children}</>;
+};
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -25,8 +71,17 @@ class AppErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    window.__SIMOTUBA_BOOTED__ = true;
     console.error('SIMOTUBA Render Error:', error, info);
   }
+
+  handleCleanReload = () => {
+    if (typeof window.__SIMOTUBA_RECOVER__ === 'function') {
+      window.__SIMOTUBA_RECOVER__();
+    } else {
+      window.location.reload();
+    }
+  };
 
   render() {
     if (this.state.hasError) {
@@ -46,10 +101,10 @@ class AppErrorBoundary extends React.Component<
             )}
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="w-full py-2.5 px-4 rounded-xl bg-lime-600 hover:bg-lime-700 text-white! font-semibold text-sm transition-colors cursor-pointer"
+              onClick={this.handleCleanReload}
+              className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
             >
-              Muat Ulang Halaman
+              Muat Ulang Versi Terbaru
             </button>
           </div>
         </div>
@@ -62,6 +117,8 @@ class AppErrorBoundary extends React.Component<
 
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
-    <App />
+    <BootMarker>
+      <App />
+    </BootMarker>
   </AppErrorBoundary>
 );

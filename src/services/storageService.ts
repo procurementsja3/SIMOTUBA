@@ -513,9 +513,13 @@ export const storageService = {
   },
 
   savePurchaseOrders(pos: PurchaseOrder[]): void {
-    const cleaned = sanitizePurchaseOrdersForRemovedPo(pos);
-    const { items } = normalizePurchaseOrdersSupplier(cleaned.items);
-    localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(items));
+    try {
+      const cleaned = sanitizePurchaseOrdersForRemovedPo(pos);
+      const { items } = normalizePurchaseOrdersSupplier(cleaned.items);
+      localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(items));
+    } catch (e) {
+      console.error('Failed saving POs to storage:', e);
+    }
   },
 
   getSchedules(): ArrivalSchedule[] {
@@ -546,10 +550,14 @@ export const storageService = {
   },
 
   saveSchedules(schedules: ArrivalSchedule[]): void {
-    const cleaned = sanitizeSchedulesForRemovedPo(schedules);
-    const { items: supplierNormalized } = normalizeSchedulesSupplier(cleaned.items);
-    const { items } = normalizeSchedulesWeightTo33k(supplierNormalized);
-    localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(items));
+    try {
+      const cleaned = sanitizeSchedulesForRemovedPo(schedules);
+      const { items: supplierNormalized } = normalizeSchedulesSupplier(cleaned.items);
+      const { items } = normalizeSchedulesWeightTo33k(supplierNormalized);
+      localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(items));
+    } catch (e) {
+      console.error('Failed saving schedules to storage:', e);
+    }
   },
 
   getTransactions(): CoalTransaction[] {
@@ -609,9 +617,13 @@ export const storageService = {
   },
 
   saveTransactions(transactions: CoalTransaction[]): void {
-    const cleaned = sanitizeTransactionsForRemovedPo(transactions);
-    const { items } = normalizeTransactionsSupplier(cleaned.items);
-    localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(items));
+    try {
+      const cleaned = sanitizeTransactionsForRemovedPo(transactions);
+      const { items } = normalizeTransactionsSupplier(cleaned.items);
+      localStorage.setItem(STORAGE_KEYS.TRANSACTIONS, JSON.stringify(items));
+    } catch (e) {
+      console.error('Failed saving transactions to storage:', e);
+    }
   },
 
   getSheetConfig(): GoogleSheetConfig {
@@ -627,7 +639,11 @@ export const storageService = {
   },
 
   saveSheetConfig(config: GoogleSheetConfig): void {
-    localStorage.setItem(STORAGE_KEYS.SHEET_CONFIG, JSON.stringify(config));
+    try {
+      localStorage.setItem(STORAGE_KEYS.SHEET_CONFIG, JSON.stringify(config));
+    } catch (e) {
+      console.error('Failed saving sheet config:', e);
+    }
   },
 
   getAuditLogs(): AuditLogEntry[] {
@@ -671,7 +687,11 @@ export const storageService = {
   },
 
   saveCoalOutgoing(records: CoalOutgoingRecord[]): void {
-    localStorage.setItem(STORAGE_KEYS.COAL_OUTGOING, JSON.stringify(records));
+    try {
+      localStorage.setItem(STORAGE_KEYS.COAL_OUTGOING, JSON.stringify(records));
+    } catch (e) {
+      console.error('Failed saving coal outgoing records:', e);
+    }
   },
 
   clearAllData(): void {
