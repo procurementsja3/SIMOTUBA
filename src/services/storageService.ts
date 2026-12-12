@@ -38,24 +38,34 @@ const STORAGE_KEYS = {
   COAL_OUTGOING: 'coal_monitor_outgoing_v1',
   CLEARED_DUMMY_FLAG: 'coal_monitor_cleared_dummy_v2_done',
   SYNC_STATE: 'coal_monitor_cloud_sync_state_v1',
+  READ_NOTIFICATIONS: 'simotuba_read_notification_ids_v1',
 };
 
-export type SyncEntityKind = 'po' | 'schedule' | 'transaction' | 'outgoing';
+export const READ_NOTIFICATIONS_UPDATED_EVENT = 'simotuba_read_notifications_updated';
+export const READ_NOTIFICATIONS_LOCAL_SAVE_EVENT = 'simotuba_read_notifications_local_save';
+
+export type SyncEntityKind = 'po' | 'schedule' | 'transaction' | 'outgoing' | 'audit';
 
 export interface PendingCloudSyncState {
   upsertPoIds: string[];
   upsertScheduleIds: string[];
   upsertTransactionIds: string[];
   upsertOutgoingIds: string[];
+  upsertAuditIds: string[];
   deletePoIds: string[];
   deleteScheduleIds: string[];
   deleteTransactionIds: string[];
   deleteOutgoingIds: string[];
+  deleteAuditIds: string[];
   knownCloudPoIds: string[];
   knownCloudScheduleIds: string[];
   knownCloudTransactionIds: string[];
   knownCloudOutgoingIds: string[];
+  knownCloudAuditIds: string[];
   pendingClearAll: boolean;
+  pendingStockSafetySync: boolean;
+  pendingSheetConfigSync: boolean;
+  pendingReadNotifsSync: boolean;
 }
 
 const createEmptySyncState = (): PendingCloudSyncState => ({
@@ -63,15 +73,21 @@ const createEmptySyncState = (): PendingCloudSyncState => ({
   upsertScheduleIds: [],
   upsertTransactionIds: [],
   upsertOutgoingIds: [],
+  upsertAuditIds: [],
   deletePoIds: [],
   deleteScheduleIds: [],
   deleteTransactionIds: [],
   deleteOutgoingIds: [],
+  deleteAuditIds: [],
   knownCloudPoIds: [],
   knownCloudScheduleIds: [],
   knownCloudTransactionIds: [],
   knownCloudOutgoingIds: [],
+  knownCloudAuditIds: [],
   pendingClearAll: false,
+  pendingStockSafetySync: false,
+  pendingSheetConfigSync: false,
+  pendingReadNotifsSync: false,
 });
 
 const getSyncKeyNames = (kind: SyncEntityKind) => {
@@ -94,6 +110,13 @@ const getSyncKeyNames = (kind: SyncEntityKind) => {
       upsertKey: 'upsertOutgoingIds' as const,
       deleteKey: 'deleteOutgoingIds' as const,
       knownKey: 'knownCloudOutgoingIds' as const,
+    };
+  }
+  if (kind === 'audit') {
+    return {
+      upsertKey: 'upsertAuditIds' as const,
+      deleteKey: 'deleteAuditIds' as const,
+      knownKey: 'knownCloudAuditIds' as const,
     };
   }
   return {
@@ -379,14 +402,35 @@ export const storageService = {
       state.upsertScheduleIds = [];
       state.upsertTransactionIds = [];
       state.upsertOutgoingIds = [];
+      state.upsertAuditIds = [];
       state.deletePoIds = [];
       state.deleteScheduleIds = [];
       state.deleteTransactionIds = [];
       state.deleteOutgoingIds = [];
+      state.deleteAuditIds = [];
       state.knownCloudPoIds = [];
       state.knownCloudScheduleIds = [];
       state.knownCloudTransactionIds = [];
       state.knownCloudOutgoingIds = [];
+      state.knownCloudAuditIds = [];
+    }
+    this.saveSyncState(state);
+  },
+
+  setPendingSettingsSync(flags: {
+    stockSafety?: boolean;
+    sheetConfig?: boolean;
+    readNotifs?: boolean;
+  }): void {
+    const state = this.getSyncState();
+    if (flags.stockSafety !== undefined) {
+      state.pendingStockSafetySync = flags.stockSafety;
+    }
+    if (flags.sheetConfig !== undefined) {
+      state.pendingSheetConfigSync = flags.sheetConfig;
+    }
+    if (flags.readNotifs !== undefined) {
+      state.pendingReadNotifsSync = flags.readNotifs;
     }
     this.saveSyncState(state);
   },
@@ -692,6 +736,60 @@ export const storageService = {
     } catch (e) {
       console.error('Failed saving coal outgoing records:', e);
     }
+  },
+
+  getReadNotificationIds(): string[] {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.READ_NOTIFICATIONS);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return Array.from(
+        new Set(parsed.filter((v): v is string => typeof v === 'string' && v.length > 0))
+      ).slice(-200);
+    } catch {
+      return [];
+    }
+  },
+
+  saveReadNotificationIds(ids: string[], options?: { fromCloud?: boolean }): string[] {
+    const arr = Array.from(
+      new Set(ids.filter((v): v is string => typeof v === 'string' && v.length > 0))
+    ).slice(-200);
+    try {
+      localStorage.setItem(STORAGE_KEYS.READ_NOTIFICATIONS, JSON.stringify(arr));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(READ_NOTIFICATIONS_UPDATED_EVENT, { detail: arr }));
+        if (!options?.fromCloud) {
+          window.dispatchEvent(
+            new CustomEvent(READ_NOTIFICATIONS_LOCAL_SAVE_EVENT, { detail: arr })
+          );
+        }
+      }
+    } catch (e) {
+      console.error('Failed saving read notification IDs:', e);
+    }
+    return arr;
+  },
+
+  mergeReadNotificationIds(cloudIds: string[]): {
+    merged: string[];
+    changed: boolean;
+    needsPush: boolean;
+  } {
+    const localIds = this.getReadNotificationIds();
+    const cleanCloud = Array.from(
+      new Set(cloudIds.filter((v): v is string => typeof v === 'string' && v.length > 0))
+    ).slice(-200);
+    const merged = Array.from(new Set([...cleanCloud, ...localIds])).slice(-200);
+    const cloudSet = new Set(cleanCloud);
+    const changed =
+      merged.length !== localIds.length || merged.some((id, idx) => localIds[idx] !== id);
+    const needsPush = merged.some((id) => !cloudSet.has(id));
+    if (changed) {
+      this.saveReadNotificationIds(merged, { fromCloud: true });
+    }
+    return { merged, changed, needsPush };
   },
 
   clearAllData(): void {

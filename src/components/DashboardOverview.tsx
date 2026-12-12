@@ -139,6 +139,25 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     String(loadStockSafetyConfig().manualDailyUsageTons)
   );
 
+  useEffect(() => {
+    const syncSafetyConfig = () => {
+      const latest = loadStockSafetyConfig();
+      setStockSafetyConfig(latest);
+      if (!isSafetyConfigOpen) {
+        setDraftSafetyStock(String(latest.safetyStockTons));
+        setDraftWarningDays(String(latest.warningDaysThreshold));
+        setDraftCriticalDays(String(latest.criticalDaysThreshold));
+        setDraftManualUsage(String(latest.manualDailyUsageTons));
+      }
+    };
+    window.addEventListener('simotuba_stock_safety_config_updated', syncSafetyConfig);
+    window.addEventListener('storage', syncSafetyConfig);
+    return () => {
+      window.removeEventListener('simotuba_stock_safety_config_updated', syncSafetyConfig);
+      window.removeEventListener('storage', syncSafetyConfig);
+    };
+  }, [isSafetyConfigOpen]);
+
   const handleOpenSafetyConfig = () => {
     setDraftSafetyStock(String(stockSafetyConfig.safetyStockTons));
     setDraftWarningDays(String(stockSafetyConfig.warningDaysThreshold));

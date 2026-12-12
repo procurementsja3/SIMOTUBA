@@ -22,13 +22,17 @@ import {
   SheetMutationConfirmModal,
   SheetMutationConfirmRequest,
 } from './components/SheetMutationConfirmModal';
-import { storageService } from './services/storageService';
+import {
+  storageService,
+  READ_NOTIFICATIONS_LOCAL_SAVE_EVENT,
+} from './services/storageService';
 import { evaluatePoQuotaStatus } from './utils/poQuotaUtils';
 import { formatDisplayTicketNumber } from './utils/ticketUtils';
 import {
   normalizePurchaseOrdersSupplier,
   normalizeSchedulesSupplier,
   normalizeTransactionsSupplier,
+  normalizeAuditLogsSupplier,
 } from './utils/supplierUtils';
 import { normalizeSchedulesWeightTo33k } from './utils/scheduleWeightUtils';
 import {
@@ -41,7 +45,14 @@ import {
   sanitizePurchaseOrdersForRemovedPo,
   sanitizeSchedulesForRemovedPo,
   sanitizeTransactionsForRemovedPo,
+  sanitizeAuditLogsForRemovedPo,
 } from './utils/poCleanupUtils';
+import {
+  loadStockSafetyConfig,
+  saveStockSafetyConfig,
+  StockSafetyConfig,
+  STOCK_SAFETY_CONFIG_LOCAL_SAVE_EVENT,
+} from './utils/stockEnduranceUtils';
 import {
   googleSheetService,
   sheetsApiService,
@@ -217,16 +228,19 @@ export default function App() {
     const currentSchs = storageService.getSchedules();
     const currentTxs = storageService.getTransactions();
     const currentOutgoing = storageService.getCoalOutgoing();
+    const currentLogs = storageService.getAuditLogs();
 
     const poUpsertSet = new Set(syncState.upsertPoIds);
     const schUpsertSet = new Set(syncState.upsertScheduleIds);
     const txUpsertSet = new Set(syncState.upsertTransactionIds);
     const outUpsertSet = new Set(syncState.upsertOutgoingIds);
+    const auditUpsertSet = new Set(syncState.upsertAuditIds);
 
     const upsertPos = currentPos.filter((p) => poUpsertSet.has(p.id));
     const upsertSchedules = currentSchs.filter((s) => schUpsertSet.has(s.id));
     const upsertTransactions = currentTxs.filter((t) => txUpsertSet.has(t.id));
     const upsertOutgoing = currentOutgoing.filter((o) => outUpsertSet.has(o.id));
+    const upsertAuditLogs = currentLogs.filter((l) => auditUpsertSet.has(l.id));
 
     const hasPendingCore =
       upsertPos.length > 0 ||
@@ -239,7 +253,8 @@ export default function App() {
     const hasPendingOutgoing =
       upsertOutgoing.length > 0 || syncState.deleteOutgoingIds.length > 0;
 
-    if (!hasPendingCore && !hasPendingOutgoing) return;
+    const hasPendingAudit =
+      upsertAuditLogs.length > 0 || syncState.deleteAuditIds.length > 0;
 
     if (hasPendingCore) {
       try {
@@ -282,6 +297,48 @@ export default function App() {
       } catch (err) {
         console.warn('Deferred flushPendingCloudSync (outgoing) failed:', err);
         notifyCloudSyncError(err, 'Pengeluaran Batubara (coal_outgoing)');
+      }
+    }
+
+    if (hasPendingAudit) {
+      try {
+        if (upsertAuditLogs.length > 0) {
+          await simotubaFirestoreService.saveAuditLogs(upsertAuditLogs);
+          storageService.markCloudUpsertsAcked('audit', upsertAuditLogs.map((l) => l.id));
+        }
+        if (syncState.deleteAuditIds.length > 0) {
+          await simotubaFirestoreService.deleteAuditLogs(syncState.deleteAuditIds);
+          storageService.markCloudDeletesAcked('audit', syncState.deleteAuditIds);
+        }
+      } catch (err) {
+        console.warn('Deferred flushPendingCloudSync (audit) failed:', err);
+      }
+    }
+
+    if (syncState.pendingStockSafetySync) {
+      try {
+        await simotubaFirestoreService.saveStockSafetyConfig(loadStockSafetyConfig());
+        storageService.setPendingSettingsSync({ stockSafety: false });
+      } catch (err) {
+        console.warn('Deferred stockSafetyConfig sync warning:', err);
+      }
+    }
+
+    if (syncState.pendingSheetConfigSync) {
+      try {
+        await simotubaFirestoreService.saveSheetConfig(storageService.getSheetConfig());
+        storageService.setPendingSettingsSync({ sheetConfig: false });
+      } catch (err) {
+        console.warn('Deferred sheetConfig sync warning:', err);
+      }
+    }
+
+    if (syncState.pendingReadNotifsSync) {
+      try {
+        await simotubaFirestoreService.saveReadNotifications(storageService.getReadNotificationIds());
+        storageService.setPendingSettingsSync({ readNotifs: false });
+      } catch (err) {
+        console.warn('Deferred readNotifications sync warning:', err);
       }
     }
   }, [notifyCloudSyncError]);
@@ -353,6 +410,13 @@ export default function App() {
           new Date(b.date || b.createdAt || 0).getTime() -
           new Date(a.date || a.createdAt || 0).getTime()
       );
+    const sortAuditLogs = (list: AuditLogEntry[]) =>
+      [...list]
+        .sort(
+          (a, b) =>
+            new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+        )
+        .slice(0, 500);
 
     let isDisposed = false;
     let unsubscribeFirestore: (() => void) | null = null;
@@ -366,6 +430,10 @@ export default function App() {
       schedules: ArrivalSchedule[];
       transactions: CoalTransaction[];
       coalOutgoing: CoalOutgoingRecord[] | null;
+      auditLogs: AuditLogEntry[] | null;
+      stockSafetyConfig: StockSafetyConfig | null;
+      sheetConfig: GoogleSheetConfig | null;
+      readNotificationIds: string[] | null;
     }) => {
       if (isDisposed) return;
 
@@ -373,6 +441,7 @@ export default function App() {
       const latestLocalSchs = storageService.getSchedules();
       const latestLocalTxs = storageService.getTransactions();
       const latestLocalOut = storageService.getCoalOutgoing();
+      const latestLocalLogs = storageService.getAuditLogs();
 
       const cloudTxClean = sanitizeTransactionsForRemovedPo(cloud.transactions);
       const cloudSchClean = sanitizeSchedulesForRemovedPo(cloud.schedules);
@@ -427,6 +496,36 @@ export default function App() {
         const nextOutMerged = sortOutgoing(outMerge.merged);
         setCoalOutgoing(nextOutMerged);
         storageService.saveCoalOutgoing(nextOutMerged);
+      }
+
+      if (cloud.auditLogs !== null) {
+        const cleanCloudLogs = sanitizeAuditLogsForRemovedPo(cloud.auditLogs);
+        const normCloudLogs = normalizeAuditLogsSupplier(cleanCloudLogs.items);
+        const auditMerge = storageService.mergeCloudCollection(
+          'audit',
+          normCloudLogs.items,
+          latestLocalLogs
+        );
+        const nextLogsMerged = sortAuditLogs(auditMerge.merged);
+        setAuditLogs(nextLogsMerged);
+        storageService.saveAuditLogs(nextLogsMerged);
+      }
+
+      const currentSyncState = storageService.getSyncState();
+      if (cloud.stockSafetyConfig !== null && !currentSyncState.pendingStockSafetySync) {
+        saveStockSafetyConfig(cloud.stockSafetyConfig, { fromCloud: true });
+      }
+
+      if (cloud.sheetConfig !== null && !currentSyncState.pendingSheetConfigSync) {
+        setSheetConfig(cloud.sheetConfig);
+        storageService.saveSheetConfig(cloud.sheetConfig);
+      }
+
+      if (cloud.readNotificationIds !== null) {
+        const readMerge = storageService.mergeReadNotificationIds(cloud.readNotificationIds);
+        if (readMerge.needsPush) {
+          storageService.setPendingSettingsSync({ readNotifs: true });
+        }
       }
 
       if (cloudPoNorm.changedIds.length > 0) {
@@ -564,6 +663,33 @@ export default function App() {
             setCoalOutgoing(sorted);
             storageService.saveCoalOutgoing(sorted);
           },
+          onAuditLogs: (nextLogs) => {
+            if (isDisposed) return;
+            const latestLocal = storageService.getAuditLogs();
+            const cleaned = sanitizeAuditLogsForRemovedPo(nextLogs);
+            const norm = normalizeAuditLogsSupplier(cleaned.items);
+            const { merged } = storageService.mergeCloudCollection('audit', norm.items, latestLocal);
+            const sorted = sortAuditLogs(merged);
+            setAuditLogs(sorted);
+            storageService.saveAuditLogs(sorted);
+          },
+          onStockSafetyConfig: (nextCfg) => {
+            if (isDisposed || storageService.getSyncState().pendingStockSafetySync) return;
+            saveStockSafetyConfig(nextCfg, { fromCloud: true });
+          },
+          onSheetConfig: (nextCfg) => {
+            if (isDisposed || storageService.getSyncState().pendingSheetConfigSync) return;
+            setSheetConfig(nextCfg);
+            storageService.saveSheetConfig(nextCfg);
+          },
+          onReadNotificationIds: (cloudIds) => {
+            if (isDisposed) return;
+            const res = storageService.mergeReadNotificationIds(cloudIds);
+            if (res.needsPush) {
+              storageService.setPendingSettingsSync({ readNotifs: true });
+              void flushPendingCloudSync();
+            }
+          },
           onError: (err) => {
             console.warn('Firestore realtime listener interrupted, scheduling reconnect:', err);
             notifyCloudSyncError(err, 'Listener Real-Time');
@@ -574,6 +700,9 @@ export default function App() {
           onOutgoingError: (err) => {
             console.warn('Firestore coal_outgoing listener warning:', err);
             notifyCloudSyncError(err, 'Pengeluaran Batubara (coal_outgoing)');
+          },
+          onAuxError: (ctx, err) => {
+            console.warn(`Firestore listener warning (${ctx}):`, err);
           },
         });
 
@@ -631,7 +760,33 @@ export default function App() {
         setTransactions(storageService.getTransactions());
       } else if (e.key === 'coal_monitor_outgoing_v1') {
         setCoalOutgoing(storageService.getCoalOutgoing());
+      } else if (e.key === 'coal_monitor_sheet_config_v2') {
+        setSheetConfig(storageService.getSheetConfig());
+      } else if (e.key === 'coal_monitor_audit_logs_v1') {
+        setAuditLogs(storageService.getAuditLogs());
       }
+    };
+
+    const handleLocalStockSafetySave = (e: Event) => {
+      const customEvt = e as CustomEvent<StockSafetyConfig>;
+      const cfgToSave = customEvt.detail || loadStockSafetyConfig();
+      storageService.setPendingSettingsSync({ stockSafety: true });
+      void persistToSimotubaFirebase(
+        () => simotubaFirestoreService.saveStockSafetyConfig(cfgToSave),
+        'Pengaturan Ketahanan Stok',
+        () => storageService.setPendingSettingsSync({ stockSafety: false })
+      );
+    };
+
+    const handleLocalReadNotifsSave = (e: Event) => {
+      const customEvt = e as CustomEvent<string[]>;
+      const idsToSave = customEvt.detail || storageService.getReadNotificationIds();
+      storageService.setPendingSettingsSync({ readNotifs: true });
+      void persistToSimotubaFirebase(
+        () => simotubaFirestoreService.saveReadNotifications(idsToSave),
+        'Status Notifikasi',
+        () => storageService.setPendingSettingsSync({ readNotifs: false })
+      );
     };
 
     const periodicSyncInterval = window.setInterval(() => {
@@ -643,6 +798,8 @@ export default function App() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('storage', handleStorageSync);
+    window.addEventListener(STOCK_SAFETY_CONFIG_LOCAL_SAVE_EVENT, handleLocalStockSafetySave);
+    window.addEventListener(READ_NOTIFICATIONS_LOCAL_SAVE_EVENT, handleLocalReadNotifsSave);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
@@ -654,11 +811,13 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('storage', handleStorageSync);
+      window.removeEventListener(STOCK_SAFETY_CONFIG_LOCAL_SAVE_EVENT, handleLocalStockSafetySave);
+      window.removeEventListener(READ_NOTIFICATIONS_LOCAL_SAVE_EVENT, handleLocalReadNotifsSave);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       unsubscribeAuth();
       unsubscribeFirestore?.();
     };
-  }, [flushPendingCloudSync, notifyCloudSyncError]);
+  }, [flushPendingCloudSync, notifyCloudSyncError, persistToSimotubaFirebase]);
 
   const buildAuditEntry = (
     action: string,
@@ -682,9 +841,143 @@ export default function App() {
 
   const appendLocalAuditLog = (entry: AuditLogEntry): AuditLogEntry[] => {
     const nextLogs = [entry, ...auditLogs].slice(0, 500);
+    storageService.markLocalUpserts('audit', [entry.id]);
     setAuditLogs(nextLogs);
     storageService.saveAuditLogs(nextLogs);
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.saveAuditLogs([entry]),
+      'Log Aktivitas',
+      () => storageService.markCloudUpsertsAcked('audit', [entry.id])
+    );
     return nextLogs;
+  };
+
+  const syncSheetConfigToFirebase = useCallback(
+    (nextCfg: GoogleSheetConfig) => {
+      storageService.setPendingSettingsSync({ sheetConfig: true });
+      void persistToSimotubaFirebase(
+        () => simotubaFirestoreService.saveSheetConfig(nextCfg),
+        'Konfigurasi Google Sheets',
+        () => storageService.setPendingSettingsSync({ sheetConfig: false })
+      );
+    },
+    [persistToSimotubaFirebase]
+  );
+
+  const syncLoadedSheetDataToFirebase = async (
+    db: Awaited<ReturnType<typeof sheetsApiService.loadDatabaseFromSheet>>,
+    nextCfg: GoogleSheetConfig
+  ) => {
+    // Simpan terlebih dahulu ke storageService agar normalisasi supplier/schedule/PO seragam
+    storageService.savePurchaseOrders(db.purchaseOrders);
+    storageService.saveSchedules(db.schedules);
+    storageService.saveTransactions(db.transactions);
+    storageService.saveCoalOutgoing(db.coalOutgoing);
+    if (db.auditLogs.length > 0) {
+      storageService.saveAuditLogs(db.auditLogs);
+    }
+    storageService.saveSheetConfig(nextCfg);
+
+    const nextPos = storageService.getPurchaseOrders();
+    const nextSchs = storageService.getSchedules();
+    const nextTxs = storageService.getTransactions();
+    const nextOut = storageService.getCoalOutgoing();
+    const nextLogs = db.auditLogs.length > 0 ? storageService.getAuditLogs() : auditLogs;
+
+    setPurchaseOrders(nextPos);
+    setSchedules(nextSchs);
+    setTransactions(nextTxs);
+    setCoalOutgoing(nextOut);
+    if (db.auditLogs.length > 0) {
+      setAuditLogs(nextLogs);
+    }
+    setSheetConfig(nextCfg);
+    setHasPendingSheetChanges(false);
+
+    // Catat ke outbox lokal terlebih dahulu sebelum push ke Firebase agar aman saat offline
+    const prevState = storageService.getSyncState();
+    const poIds = nextPos.map((p) => p.id);
+    const schIds = nextSchs.map((s) => s.id);
+    const txIds = nextTxs.map((t) => t.id);
+    const outIds = nextOut.map((o) => o.id);
+    const poIdSet = new Set(poIds);
+    const schIdSet = new Set(schIds);
+    const txIdSet = new Set(txIds);
+    const outIdSet = new Set(outIds);
+
+    storageService.markLocalDeletes(
+      'po',
+      prevState.knownCloudPoIds.filter((id) => !poIdSet.has(id))
+    );
+    storageService.markLocalDeletes(
+      'schedule',
+      prevState.knownCloudScheduleIds.filter((id) => !schIdSet.has(id))
+    );
+    storageService.markLocalDeletes(
+      'transaction',
+      prevState.knownCloudTransactionIds.filter((id) => !txIdSet.has(id))
+    );
+    storageService.markLocalDeletes(
+      'outgoing',
+      prevState.knownCloudOutgoingIds.filter((id) => !outIdSet.has(id))
+    );
+    storageService.markLocalUpserts('po', poIds);
+    storageService.markLocalUpserts('schedule', schIds);
+    storageService.markLocalUpserts('transaction', txIds);
+    storageService.markLocalUpserts('outgoing', outIds);
+    if (db.auditLogs.length > 0) {
+      const logIds = nextLogs.map((l) => l.id);
+      const logIdSet = new Set(logIds);
+      storageService.markLocalDeletes(
+        'audit',
+        prevState.knownCloudAuditIds.filter((id) => !logIdSet.has(id))
+      );
+      storageService.markLocalUpserts('audit', logIds);
+    }
+    storageService.setPendingSettingsSync({ sheetConfig: true });
+
+    await persistToSimotubaFirebase(
+      async () => {
+        await simotubaFirestoreService.replaceAllCollections(
+          nextPos,
+          nextSchs,
+          nextTxs,
+          nextOut
+        );
+        if (db.auditLogs.length > 0) {
+          await simotubaFirestoreService.replaceAuditLogs(nextLogs).catch((err) => {
+            console.warn('Firestore replace audit_logs warning:', err);
+          });
+        }
+        await simotubaFirestoreService.saveSheetConfig(nextCfg).catch((err) => {
+          console.warn('Firestore save sheet_config warning:', err);
+        });
+      },
+      `Muat Google Sheets (${db.metadata.spreadsheetTitle})`,
+      () => {
+        const ackState = storageService.getSyncState();
+        ackState.upsertPoIds = [];
+        ackState.upsertScheduleIds = [];
+        ackState.upsertTransactionIds = [];
+        ackState.upsertOutgoingIds = [];
+        ackState.deletePoIds = [];
+        ackState.deleteScheduleIds = [];
+        ackState.deleteTransactionIds = [];
+        ackState.deleteOutgoingIds = [];
+        ackState.knownCloudPoIds = poIds;
+        ackState.knownCloudScheduleIds = schIds;
+        ackState.knownCloudTransactionIds = txIds;
+        ackState.knownCloudOutgoingIds = outIds;
+        if (db.auditLogs.length > 0) {
+          ackState.upsertAuditIds = [];
+          ackState.deleteAuditIds = [];
+          ackState.knownCloudAuditIds = nextLogs.map((l) => l.id);
+        }
+        ackState.pendingClearAll = false;
+        ackState.pendingSheetConfigSync = false;
+        storageService.saveSyncState(ackState);
+      }
+    );
   };
 
   const requireRole = (_requiredRole?: string): boolean => {
@@ -740,6 +1033,7 @@ export default function App() {
       };
       setSheetConfig(nextCfg);
       storageService.saveSheetConfig(nextCfg);
+      syncSheetConfigToFirebase(nextCfg);
       setHasPendingSheetChanges(false);
       showToast(`Data berhasil disimpan ke Google Sheet "${meta.spreadsheetTitle}"!`);
       return true;
@@ -978,19 +1272,15 @@ export default function App() {
               accessToken,
               sheetConfig.spreadsheetId
             );
-            setPurchaseOrders(db.purchaseOrders);
-            storageService.savePurchaseOrders(db.purchaseOrders);
-            setSchedules(db.schedules);
-            storageService.saveSchedules(db.schedules);
-            setTransactions(db.transactions);
-            storageService.saveTransactions(db.transactions);
-            setCoalOutgoing(db.coalOutgoing);
-            storageService.saveCoalOutgoing(db.coalOutgoing);
-            if (db.auditLogs.length > 0) {
-              setAuditLogs(db.auditLogs);
-              storageService.saveAuditLogs(db.auditLogs);
-            }
-            const loadedMsg = `Google Sheets terhubung! Data dimuat dari "${db.metadata.spreadsheetTitle}".`;
+            const nextCfg: GoogleSheetConfig = {
+              ...sheetConfig,
+              spreadsheetTitle: db.metadata.spreadsheetTitle,
+              spreadsheetUrl: db.metadata.spreadsheetUrl,
+              lastSyncTime: new Date().toISOString(),
+              syncStatus: 'SUCCESS',
+            };
+            await syncLoadedSheetDataToFirebase(db, nextCfg);
+            const loadedMsg = `Google Sheets terhubung! Data dimuat dari "${db.metadata.spreadsheetTitle}" dan disinkronkan ke Firebase.`;
             setSheetsFeedback({ type: 'success', message: loadedMsg });
             showToast(loadedMsg);
             return;
@@ -1050,6 +1340,7 @@ export default function App() {
       };
       setSheetConfig(nextCfg);
       storageService.saveSheetConfig(nextCfg);
+      syncSheetConfigToFirebase(nextCfg);
 
       const entry = buildAuditEntry(
         'CREATE_GOOGLE_SHEET_DB',
@@ -1147,23 +1438,12 @@ export default function App() {
         coalOutgoing.length > 0;
 
       if (sheetHasRows) {
-        setPurchaseOrders(db.purchaseOrders);
-        storageService.savePurchaseOrders(db.purchaseOrders);
-        setSchedules(db.schedules);
-        storageService.saveSchedules(db.schedules);
-        setTransactions(db.transactions);
-        storageService.saveTransactions(db.transactions);
-        setCoalOutgoing(db.coalOutgoing);
-        storageService.saveCoalOutgoing(db.coalOutgoing);
-        if (db.auditLogs.length > 0) {
-          setAuditLogs(db.auditLogs);
-          storageService.saveAuditLogs(db.auditLogs);
-        }
-        setHasPendingSheetChanges(false);
-        const okMsg = `Terhubung ke "${db.metadata.spreadsheetTitle}"! Dimuat ${db.purchaseOrders.length} PO, ${db.schedules.length} Jadwal, ${db.transactions.length} Transaksi, dan ${db.coalOutgoing.length} Pengeluaran.`;
+        await syncLoadedSheetDataToFirebase(db, nextCfg);
+        const okMsg = `Terhubung ke "${db.metadata.spreadsheetTitle}"! Dimuat ${db.purchaseOrders.length} PO, ${db.schedules.length} Jadwal, ${db.transactions.length} Transaksi, & ${db.coalOutgoing.length} Pengeluaran (tersinkron ke Firebase).`;
         setSheetsFeedback({ type: 'success', message: okMsg });
         showToast(okMsg);
       } else if (appHasRows) {
+        syncSheetConfigToFirebase(nextCfg);
         const infoMsg = `Terhubung ke "${db.metadata.spreadsheetTitle}". Spreadsheet masih kosong — silakan konfirmasi untuk mengunggah data lokal ke Spreadsheet.`;
         setSheetsFeedback({ type: 'info', message: infoMsg });
         showToast(infoMsg);
@@ -1204,6 +1484,7 @@ export default function App() {
           },
         });
       } else {
+        syncSheetConfigToFirebase(nextCfg);
         setHasPendingSheetChanges(false);
         const okMsg = `Terhubung ke "${db.metadata.spreadsheetTitle}"! 6 tab database siap menerima data PO, QC-PA, dan Pengeluaran Boiler.`;
         setSheetsFeedback({ type: 'success', message: okMsg });
@@ -1259,18 +1540,6 @@ export default function App() {
       if (!token) return;
 
       const db = await sheetsApiService.loadDatabaseFromSheet(token, sheetConfig.spreadsheetId);
-      setPurchaseOrders(db.purchaseOrders);
-      storageService.savePurchaseOrders(db.purchaseOrders);
-      setSchedules(db.schedules);
-      storageService.saveSchedules(db.schedules);
-      setTransactions(db.transactions);
-      storageService.saveTransactions(db.transactions);
-      setCoalOutgoing(db.coalOutgoing);
-      storageService.saveCoalOutgoing(db.coalOutgoing);
-      if (db.auditLogs.length > 0) {
-        setAuditLogs(db.auditLogs);
-        storageService.saveAuditLogs(db.auditLogs);
-      }
       const nextCfg: GoogleSheetConfig = {
         ...sheetConfig,
         spreadsheetTitle: db.metadata.spreadsheetTitle,
@@ -1278,10 +1547,8 @@ export default function App() {
         lastSyncTime: new Date().toISOString(),
         syncStatus: 'SUCCESS',
       };
-      setSheetConfig(nextCfg);
-      storageService.saveSheetConfig(nextCfg);
-      setHasPendingSheetChanges(false);
-      const okMsg = `Berhasil memuat ulang dari Google Sheet "${db.metadata.spreadsheetTitle}" (${db.purchaseOrders.length} PO, ${db.transactions.length} Transaksi, ${db.coalOutgoing.length} Pengeluaran).`;
+      await syncLoadedSheetDataToFirebase(db, nextCfg);
+      const okMsg = `Berhasil memuat ulang dari Google Sheet "${db.metadata.spreadsheetTitle}" (${db.purchaseOrders.length} PO, ${db.transactions.length} Transaksi, ${db.coalOutgoing.length} Pengeluaran) & menyinkronkan ke Firebase.`;
       setSheetsFeedback({ type: 'success', message: okMsg });
       showToast(okMsg);
     } catch (err) {
@@ -1313,6 +1580,7 @@ export default function App() {
     };
     setSheetConfig(nextCfg);
     storageService.saveSheetConfig(nextCfg);
+    syncSheetConfigToFirebase(nextCfg);
     setHasPendingSheetChanges(false);
     showToast('Koneksi Spreadsheet diputus. Data browser lokal tetap aman.');
   };
@@ -2662,6 +2930,7 @@ export default function App() {
   const handleSaveSheetConfig = async (newCfg: GoogleSheetConfig) => {
     setSheetConfig(newCfg);
     storageService.saveSheetConfig(newCfg);
+    syncSheetConfigToFirebase(newCfg);
 
     appendLocalAuditLog(
       buildAuditEntry(

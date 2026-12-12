@@ -13,6 +13,7 @@ import {
   Firestore,
   collection,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   setDoc,
@@ -26,7 +27,13 @@ import {
   ArrivalSchedule,
   CoalTransaction,
   CoalOutgoingRecord,
+  AuditLogEntry,
+  GoogleSheetConfig,
 } from '../types/coal';
+import {
+  StockSafetyConfig,
+  sanitizeStockSafetyConfig,
+} from '../utils/stockEnduranceUtils';
 import { normalizeSupplierName } from '../utils/supplierUtils';
 
 // =========================================================================
@@ -138,7 +145,64 @@ const COLLECTIONS = {
   SCHEDULES: 'arrival_schedules',
   TRANSACTIONS: 'coal_transactions',
   OUTGOING: 'coal_outgoing',
+  AUDIT_LOGS: 'audit_logs',
+  SETTINGS: 'app_settings',
 } as const;
+
+const SETTINGS_DOCS = {
+  STOCK_SAFETY: 'stock_safety',
+  GOOGLE_SHEET: 'google_sheet_config',
+  READ_NOTIFICATIONS: 'notifications_read',
+} as const;
+
+function buildFirestoreSheetConfigPayload(
+  cfg: GoogleSheetConfig,
+  now: string
+): Record<string, unknown> {
+  // Never store any OAuth tokens or secrets in Firestore; metadata only
+  return cleanForFirestore({
+    mode: cfg.mode || 'SHEETS_API',
+    spreadsheetId: cfg.spreadsheetId || '',
+    spreadsheetUrl: cfg.spreadsheetUrl || '',
+    spreadsheetTitle: cfg.spreadsheetTitle || '',
+    databaseEnabled: Boolean(cfg.databaseEnabled),
+    webhookUrl: cfg.webhookUrl || '',
+    sheetName: cfg.sheetName || 'SIMOTUBA_Database_Batubara',
+    autoSyncEnabled: Boolean(cfg.autoSyncEnabled),
+    lastSyncTime: cfg.lastSyncTime,
+    syncStatus: cfg.syncStatus || 'IDLE',
+    lastErrorMessage: cfg.lastErrorMessage,
+    updatedAt: now,
+  }) as unknown as Record<string, unknown>;
+}
+
+function sanitizeSheetConfigFromFirestore(
+  raw: Record<string, unknown> | undefined
+): GoogleSheetConfig | null {
+  if (!raw) return null;
+  const syncStatusRaw = raw.syncStatus;
+  const syncStatus: GoogleSheetConfig['syncStatus'] =
+    syncStatusRaw === 'SYNCING' || syncStatusRaw === 'SUCCESS' || syncStatusRaw === 'ERROR'
+      ? syncStatusRaw
+      : 'IDLE';
+  return {
+    mode: raw.mode === 'APPS_SCRIPT' ? 'APPS_SCRIPT' : 'SHEETS_API',
+    spreadsheetId: typeof raw.spreadsheetId === 'string' ? raw.spreadsheetId : '',
+    spreadsheetUrl: typeof raw.spreadsheetUrl === 'string' ? raw.spreadsheetUrl : '',
+    spreadsheetTitle: typeof raw.spreadsheetTitle === 'string' ? raw.spreadsheetTitle : '',
+    databaseEnabled: Boolean(raw.databaseEnabled),
+    webhookUrl: typeof raw.webhookUrl === 'string' ? raw.webhookUrl : '',
+    sheetName:
+      typeof raw.sheetName === 'string' && raw.sheetName
+        ? raw.sheetName
+        : 'SIMOTUBA_Database_Batubara',
+    autoSyncEnabled: Boolean(raw.autoSyncEnabled),
+    lastSyncTime: typeof raw.lastSyncTime === 'string' ? raw.lastSyncTime : undefined,
+    syncStatus,
+    lastErrorMessage:
+      typeof raw.lastErrorMessage === 'string' ? raw.lastErrorMessage : undefined,
+  };
+}
 
 function sanitizeDocId(rawId: string): string {
   const cleaned = (rawId || '')
@@ -203,17 +267,38 @@ export const simotubaFirestoreService = {
     schedules: ArrivalSchedule[];
     transactions: CoalTransaction[];
     coalOutgoing: CoalOutgoingRecord[] | null;
+    auditLogs: AuditLogEntry[] | null;
+    stockSafetyConfig: StockSafetyConfig | null;
+    sheetConfig: GoogleSheetConfig | null;
+    readNotificationIds: string[] | null;
   }> {
     await ensureSimotubaAuth();
-    const [poSnap, schSnap, txSnap, outSnap] = await Promise.all([
-      getDocs(collection(simotubaDb, COLLECTIONS.PO)),
-      getDocs(collection(simotubaDb, COLLECTIONS.SCHEDULES)),
-      getDocs(collection(simotubaDb, COLLECTIONS.TRANSACTIONS)),
-      getDocs(collection(simotubaDb, COLLECTIONS.OUTGOING)).catch((err) => {
-        console.warn('Firestore coal_outgoing fetch skipped:', err);
-        return null;
-      }),
-    ]);
+    const [poSnap, schSnap, txSnap, outSnap, auditSnap, stockSafetySnap, sheetCfgSnap, readNotifSnap] =
+      await Promise.all([
+        getDocs(collection(simotubaDb, COLLECTIONS.PO)),
+        getDocs(collection(simotubaDb, COLLECTIONS.SCHEDULES)),
+        getDocs(collection(simotubaDb, COLLECTIONS.TRANSACTIONS)),
+        getDocs(collection(simotubaDb, COLLECTIONS.OUTGOING)).catch((err) => {
+          console.warn('Firestore coal_outgoing fetch skipped:', err);
+          return null;
+        }),
+        getDocs(collection(simotubaDb, COLLECTIONS.AUDIT_LOGS)).catch((err) => {
+          console.warn('Firestore audit_logs fetch skipped:', err);
+          return null;
+        }),
+        getDoc(doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.STOCK_SAFETY)).catch((err) => {
+          console.warn('Firestore stock_safety fetch skipped:', err);
+          return null;
+        }),
+        getDoc(doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.GOOGLE_SHEET)).catch((err) => {
+          console.warn('Firestore google_sheet_config fetch skipped:', err);
+          return null;
+        }),
+        getDoc(doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.READ_NOTIFICATIONS)).catch((err) => {
+          console.warn('Firestore notifications_read fetch skipped:', err);
+          return null;
+        }),
+      ]);
 
     const purchaseOrders = poSnap.docs.map((d) => ({
       ...(d.data() as PurchaseOrder),
@@ -252,7 +337,48 @@ export const simotubaFirestoreService = {
           )
       : null;
 
-    return { purchaseOrders, schedules, transactions, coalOutgoing };
+    const auditLogs = auditSnap
+      ? auditSnap.docs
+          .map((d) => ({
+            ...(d.data() as AuditLogEntry),
+            id: d.id,
+          }))
+          .sort(
+            (a, b) =>
+              new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+          )
+          .slice(0, 500)
+      : null;
+
+    const stockSafetyConfig =
+      stockSafetySnap && stockSafetySnap.exists()
+        ? sanitizeStockSafetyConfig(stockSafetySnap.data() as Partial<StockSafetyConfig>)
+        : null;
+
+    const sheetConfig =
+      sheetCfgSnap && sheetCfgSnap.exists()
+        ? sanitizeSheetConfigFromFirestore(sheetCfgSnap.data() as Record<string, unknown>)
+        : null;
+
+    const readNotifData =
+      readNotifSnap && readNotifSnap.exists()
+        ? (readNotifSnap.data() as { readIds?: unknown })
+        : null;
+    const readNotificationIds =
+      readNotifData && Array.isArray(readNotifData.readIds)
+        ? readNotifData.readIds.filter((v): v is string => typeof v === 'string').slice(-200)
+        : null;
+
+    return {
+      purchaseOrders,
+      schedules,
+      transactions,
+      coalOutgoing,
+      auditLogs,
+      stockSafetyConfig,
+      sheetConfig,
+      readNotificationIds,
+    };
   },
 
   subscribeAll(callbacks: {
@@ -260,8 +386,13 @@ export const simotubaFirestoreService = {
     onSchedules: (schs: ArrivalSchedule[]) => void;
     onTransactions: (txs: CoalTransaction[]) => void;
     onCoalOutgoing?: (records: CoalOutgoingRecord[]) => void;
+    onAuditLogs?: (logs: AuditLogEntry[]) => void;
+    onStockSafetyConfig?: (cfg: StockSafetyConfig) => void;
+    onSheetConfig?: (cfg: GoogleSheetConfig) => void;
+    onReadNotificationIds?: (ids: string[]) => void;
     onError: (err: unknown) => void;
     onOutgoingError?: (err: unknown) => void;
+    onAuxError?: (context: string, err: unknown) => void;
   }): Unsubscribe {
     const unsubPo = onSnapshot(
       collection(simotubaDb, COLLECTIONS.PO),
@@ -335,11 +466,88 @@ export const simotubaFirestoreService = {
         )
       : () => {};
 
+    const unsubAudit = callbacks.onAuditLogs
+      ? onSnapshot(
+          collection(simotubaDb, COLLECTIONS.AUDIT_LOGS),
+          (snap) => {
+            const items = snap.docs
+              .map((d) => ({
+                ...(d.data() as AuditLogEntry),
+                id: d.id,
+              }))
+              .sort(
+                (a, b) =>
+                  new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime()
+              )
+              .slice(0, 500);
+            callbacks.onAuditLogs?.(items);
+          },
+          (err) => {
+            if (callbacks.onAuxError) {
+              callbacks.onAuxError('Log Aktivitas (audit_logs)', err);
+            } else {
+              console.warn('Firestore audit_logs listener warning:', err);
+            }
+          }
+        )
+      : () => {};
+
+    const unsubStockSafety = callbacks.onStockSafetyConfig
+      ? onSnapshot(
+          doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.STOCK_SAFETY),
+          (snap) => {
+            if (!snap.exists()) return;
+            callbacks.onStockSafetyConfig?.(
+              sanitizeStockSafetyConfig(snap.data() as Partial<StockSafetyConfig>)
+            );
+          },
+          (err) => {
+            callbacks.onAuxError?.('Pengaturan Ketahanan Stok', err);
+          }
+        )
+      : () => {};
+
+    const unsubSheetConfig = callbacks.onSheetConfig
+      ? onSnapshot(
+          doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.GOOGLE_SHEET),
+          (snap) => {
+            if (!snap.exists()) return;
+            const parsed = sanitizeSheetConfigFromFirestore(snap.data() as Record<string, unknown>);
+            if (parsed) callbacks.onSheetConfig?.(parsed);
+          },
+          (err) => {
+            callbacks.onAuxError?.('Konfigurasi Google Sheets', err);
+          }
+        )
+      : () => {};
+
+    const unsubReadNotifs = callbacks.onReadNotificationIds
+      ? onSnapshot(
+          doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.READ_NOTIFICATIONS),
+          (snap) => {
+            if (!snap.exists()) return;
+            const data = snap.data() as { readIds?: unknown };
+            if (Array.isArray(data?.readIds)) {
+              callbacks.onReadNotificationIds?.(
+                data.readIds.filter((v): v is string => typeof v === 'string').slice(-200)
+              );
+            }
+          },
+          (err) => {
+            callbacks.onAuxError?.('Status Notifikasi', err);
+          }
+        )
+      : () => {};
+
     return () => {
       unsubPo();
       unsubSch();
       unsubTx();
       unsubOut();
+      unsubAudit();
+      unsubStockSafety();
+      unsubSheetConfig();
+      unsubReadNotifs();
     };
   },
 
@@ -763,5 +971,89 @@ export const simotubaFirestoreService = {
         console.warn('Firestore clear coal_outgoing warning:', err);
       });
     }
+  },
+
+  async saveAuditLogs(logs: AuditLogEntry[]): Promise<void> {
+    if (logs.length === 0) return;
+    await commitBatchedOps(
+      logs.slice(0, 500).map((entry) => ({
+        type: 'set',
+        col: COLLECTIONS.AUDIT_LOGS,
+        id: entry.id,
+        data: cleanForFirestore({
+          ...entry,
+        }) as unknown as Record<string, unknown>,
+      }))
+    );
+  },
+
+  async deleteAuditLogs(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await commitBatchedOps(
+      ids.map((id) => ({
+        type: 'delete',
+        col: COLLECTIONS.AUDIT_LOGS,
+        id,
+      }))
+    );
+  },
+
+  async replaceAuditLogs(logs: AuditLogEntry[]): Promise<void> {
+    await ensureSimotubaAuth();
+    const existingSnap = await getDocs(collection(simotubaDb, COLLECTIONS.AUDIT_LOGS));
+    const keepIds = new Set(logs.slice(0, 500).map((l) => sanitizeDocId(l.id)));
+    const ops: Parameters<typeof commitBatchedOps>[0] = [
+      ...existingSnap.docs
+        .filter((d) => !keepIds.has(d.id))
+        .map((d) => ({
+          type: 'delete' as const,
+          col: COLLECTIONS.AUDIT_LOGS,
+          id: d.id,
+        })),
+      ...logs.slice(0, 500).map((entry) => ({
+        type: 'set' as const,
+        col: COLLECTIONS.AUDIT_LOGS,
+        id: entry.id,
+        data: cleanForFirestore({ ...entry }) as unknown as Record<string, unknown>,
+      })),
+    ];
+    await commitBatchedOps(ops);
+  },
+
+  async saveStockSafetyConfig(config: StockSafetyConfig): Promise<void> {
+    await ensureSimotubaAuth();
+    const sanitized = sanitizeStockSafetyConfig(config);
+    await setDoc(
+      doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.STOCK_SAFETY),
+      cleanForFirestore({
+        ...sanitized,
+        updatedAt: new Date().toISOString(),
+      }) as unknown as Record<string, unknown>,
+      { merge: true }
+    );
+  },
+
+  async saveSheetConfig(config: GoogleSheetConfig): Promise<void> {
+    await ensureSimotubaAuth();
+    await setDoc(
+      doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.GOOGLE_SHEET),
+      buildFirestoreSheetConfigPayload(config, new Date().toISOString()),
+      { merge: true }
+    );
+  },
+
+  async saveReadNotifications(readIds: string[]): Promise<void> {
+    await ensureSimotubaAuth();
+    const uniqueLatest = Array.from(
+      new Set(readIds.filter((v): v is string => typeof v === 'string' && v.length > 0))
+    ).slice(-200);
+    await setDoc(
+      doc(simotubaDb, COLLECTIONS.SETTINGS, SETTINGS_DOCS.READ_NOTIFICATIONS),
+      {
+        readIds: uniqueLatest,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
   },
 };

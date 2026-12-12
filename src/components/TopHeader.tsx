@@ -29,6 +29,10 @@ import {
   buildAppNotifications,
 } from '../utils/notificationUtils';
 import { loadStockSafetyConfig } from '../utils/stockEnduranceUtils';
+import {
+  storageService,
+  READ_NOTIFICATIONS_UPDATED_EVENT,
+} from '../services/storageService';
 
 interface TopHeaderProps {
   activeTab: ActiveTab;
@@ -49,27 +53,11 @@ interface TopHeaderProps {
 
 type NotificationFilterTab = 'ALL' | 'ALERT' | 'SCHEDULE' | 'OPS';
 
-const READ_STORAGE_KEY = 'simotuba_read_notification_ids_v1';
-
-const loadReadNotificationIds = (): Set<string> => {
-  try {
-    const raw = window.localStorage.getItem(READ_STORAGE_KEY);
-    if (!raw) return new Set();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
-  } catch {
-    return new Set();
-  }
-};
+const loadReadNotificationIds = (): Set<string> =>
+  new Set(storageService.getReadNotificationIds());
 
 const saveReadNotificationIds = (ids: Set<string>): void => {
-  try {
-    // Keep only latest 200 read IDs to avoid storage bloat
-    const arr = Array.from(ids).slice(-200);
-    window.localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(arr));
-  } catch {
-    // Ignore storage errors
-  }
+  storageService.saveReadNotificationIds(Array.from(ids));
 };
 
 const TAB_TITLES: Record<ActiveTab, { section: string; title: string }> = {
@@ -133,14 +121,19 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  // Refresh stock minimum alerts immediately whenever user updates safety stock settings
+  // Refresh stock minimum alerts and cloud-synced read notifications across tabs/PCs
   useEffect(() => {
     const handleConfigChange = () => setSafetyConfigVersion((v) => v + 1);
+    const handleReadSync = () => setReadIds(loadReadNotificationIds());
     window.addEventListener('simotuba_stock_safety_config_updated', handleConfigChange);
+    window.addEventListener(READ_NOTIFICATIONS_UPDATED_EVENT, handleReadSync);
     window.addEventListener('storage', handleConfigChange);
+    window.addEventListener('storage', handleReadSync);
     return () => {
       window.removeEventListener('simotuba_stock_safety_config_updated', handleConfigChange);
+      window.removeEventListener(READ_NOTIFICATIONS_UPDATED_EVENT, handleReadSync);
       window.removeEventListener('storage', handleConfigChange);
+      window.removeEventListener('storage', handleReadSync);
     };
   }, []);
 

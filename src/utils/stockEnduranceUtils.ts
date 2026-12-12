@@ -27,42 +27,61 @@ export const DEFAULT_STOCK_SAFETY_CONFIG: StockSafetyConfig = {
 
 const STORAGE_KEY = 'simotuba_stock_safety_config_v1';
 
+export const STOCK_SAFETY_CONFIG_UPDATED_EVENT = 'simotuba_stock_safety_config_updated';
+export const STOCK_SAFETY_CONFIG_LOCAL_SAVE_EVENT = 'simotuba_stock_safety_config_local_save';
+
+export function sanitizeStockSafetyConfig(parsed: Partial<StockSafetyConfig> | null | undefined): StockSafetyConfig {
+  const safeParsed = parsed || {};
+  return {
+    safetyStockTons:
+      typeof safeParsed.safetyStockTons === 'number' && Number.isFinite(safeParsed.safetyStockTons) && safeParsed.safetyStockTons >= 0
+        ? safeParsed.safetyStockTons
+        : DEFAULT_STOCK_SAFETY_CONFIG.safetyStockTons,
+    warningDaysThreshold:
+      typeof safeParsed.warningDaysThreshold === 'number' && Number.isFinite(safeParsed.warningDaysThreshold) && safeParsed.warningDaysThreshold >= 1
+        ? safeParsed.warningDaysThreshold
+        : DEFAULT_STOCK_SAFETY_CONFIG.warningDaysThreshold,
+    criticalDaysThreshold:
+      typeof safeParsed.criticalDaysThreshold === 'number' && Number.isFinite(safeParsed.criticalDaysThreshold) && safeParsed.criticalDaysThreshold >= 0
+        ? safeParsed.criticalDaysThreshold
+        : DEFAULT_STOCK_SAFETY_CONFIG.criticalDaysThreshold,
+    manualDailyUsageTons:
+      typeof safeParsed.manualDailyUsageTons === 'number' && Number.isFinite(safeParsed.manualDailyUsageTons) && safeParsed.manualDailyUsageTons >= 0
+        ? safeParsed.manualDailyUsageTons
+        : DEFAULT_STOCK_SAFETY_CONFIG.manualDailyUsageTons,
+    usageWindow:
+      safeParsed.usageWindow === '7D' || safeParsed.usageWindow === '30D' || safeParsed.usageWindow === 'ALL'
+        ? safeParsed.usageWindow
+        : DEFAULT_STOCK_SAFETY_CONFIG.usageWindow,
+  };
+}
+
 export function loadStockSafetyConfig(): StockSafetyConfig {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_STOCK_SAFETY_CONFIG };
     const parsed = JSON.parse(raw) as Partial<StockSafetyConfig>;
-    return {
-      safetyStockTons:
-        typeof parsed.safetyStockTons === 'number' && Number.isFinite(parsed.safetyStockTons) && parsed.safetyStockTons >= 0
-          ? parsed.safetyStockTons
-          : DEFAULT_STOCK_SAFETY_CONFIG.safetyStockTons,
-      warningDaysThreshold:
-        typeof parsed.warningDaysThreshold === 'number' && Number.isFinite(parsed.warningDaysThreshold) && parsed.warningDaysThreshold >= 1
-          ? parsed.warningDaysThreshold
-          : DEFAULT_STOCK_SAFETY_CONFIG.warningDaysThreshold,
-      criticalDaysThreshold:
-        typeof parsed.criticalDaysThreshold === 'number' && Number.isFinite(parsed.criticalDaysThreshold) && parsed.criticalDaysThreshold >= 0
-          ? parsed.criticalDaysThreshold
-          : DEFAULT_STOCK_SAFETY_CONFIG.criticalDaysThreshold,
-      manualDailyUsageTons:
-        typeof parsed.manualDailyUsageTons === 'number' && Number.isFinite(parsed.manualDailyUsageTons) && parsed.manualDailyUsageTons >= 0
-          ? parsed.manualDailyUsageTons
-          : DEFAULT_STOCK_SAFETY_CONFIG.manualDailyUsageTons,
-      usageWindow:
-        parsed.usageWindow === '7D' || parsed.usageWindow === '30D' || parsed.usageWindow === 'ALL'
-          ? parsed.usageWindow
-          : DEFAULT_STOCK_SAFETY_CONFIG.usageWindow,
-    };
+    return sanitizeStockSafetyConfig(parsed);
   } catch {
     return { ...DEFAULT_STOCK_SAFETY_CONFIG };
   }
 }
 
-export function saveStockSafetyConfig(config: StockSafetyConfig): void {
+export function saveStockSafetyConfig(
+  config: StockSafetyConfig,
+  options?: { fromCloud?: boolean }
+): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
-    window.dispatchEvent(new Event('simotuba_stock_safety_config_updated'));
+    const sanitized = sanitizeStockSafetyConfig(config);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+    window.dispatchEvent(new Event(STOCK_SAFETY_CONFIG_UPDATED_EVENT));
+    if (!options?.fromCloud) {
+      window.dispatchEvent(
+        new CustomEvent<StockSafetyConfig>(STOCK_SAFETY_CONFIG_LOCAL_SAVE_EVENT, {
+          detail: sanitized,
+        })
+      );
+    }
   } catch {
     // Ignore storage quota / privacy mode errors
   }
