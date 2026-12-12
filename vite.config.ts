@@ -10,23 +10,14 @@ const configDir =
     : path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(({ command }) => {
-  const hasBaseEnv = typeof process.env.VITE_BASE_PATH === 'string';
   const rawBase = process.env.VITE_BASE_PATH?.trim() || '';
-  const isHostedCi =
-    process.env.GITHUB_ACTIONS === 'true' ||
-    process.env.VERCEL === '1' ||
-    process.env.NETLIFY === 'true' ||
-    process.env.CF_PAGES === '1';
-
   const base = rawBase
     ? rawBase.endsWith('/')
       ? rawBase
       : `${rawBase}/`
-    : hasBaseEnv || isHostedCi
-      ? '/'
-      : command === 'build'
-        ? './'
-        : '/';
+    : command === 'build'
+      ? './'
+      : '/';
 
   return {
     base,
@@ -34,6 +25,24 @@ export default defineConfig(({ command }) => {
     resolve: {
       alias: {
         '@': path.resolve(configDir, '.'),
+      },
+    },
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (id.includes('node_modules/firebase')) return 'vendor-firebase';
+            if (id.includes('node_modules/jspdf') || id.includes('node_modules/html2canvas')) {
+              return 'vendor-pdf';
+            }
+            if (id.includes('node_modules/lucide-react')) return 'vendor-icons';
+            if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

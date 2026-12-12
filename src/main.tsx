@@ -12,6 +12,9 @@ declare global {
 
 const PRELOAD_RETRY_KEY = 'simotuba_preload_retry_ts';
 
+// Tandai segera saat bundle utama mulai dieksekusi agar watchdog tidak mengira aplikasi gagal boot
+window.__SIMOTUBA_BOOTED__ = true;
+
 // Tangani kegagalan chunk dinamis (misal setelah deploy/push baru ke GitHub) agar tidak blank putih
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
@@ -104,7 +107,7 @@ class AppErrorBoundary extends React.Component<
               onClick={this.handleCleanReload}
               className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm transition-colors cursor-pointer"
             >
-              Muat Ulang Versi Terbaru
+              Muat Ulang Halaman
             </button>
           </div>
         </div>

@@ -24,24 +24,18 @@
         var RETRY_COOLDOWN_MS = 20000;
         window.__SIMOTUBA_BOOTED__ = false;
 
-        function clearStaleCachesAndReload(forceCacheBust) {
+        function clearStaleCachesAndReload(forceReload) {
           try {
             var now = Date.now();
             var lastTry = Number(sessionStorage.getItem(RETRY_KEY) || '0');
-            if (!forceCacheBust && now - lastTry < RETRY_COOLDOWN_MS) {
+            if (!forceReload && now - lastTry < RETRY_COOLDOWN_MS) {
               return false;
             }
             sessionStorage.setItem(RETRY_KEY, String(now));
           } catch (e) {}
 
           var performReload = function () {
-            try {
-              var url = new URL(window.location.href);
-              url.searchParams.set('_v', String(Date.now()));
-              window.location.replace(url.toString());
-            } catch (e) {
-              window.location.reload();
-            }
+            window.location.reload();
           };
 
           var jobs = [];
@@ -89,12 +83,12 @@
           root.innerHTML =
             '<div style="min-height:100vh;background:#f1f5f9;display:flex;align-items:center;justify-content:center;padding:24px;font-family:Plus Jakarta Sans,system-ui,sans-serif;color:#0f172a">' +
               '<div style="max-width:440px;width:100%;background:#ffffff;border:1px solid #cbd5e1;border-radius:16px;padding:24px;text-align:center;box-shadow:0 4px 14px rgba(15,23,42,0.08)">' +
-                '<h1 style="margin:0 0 8px;font-size:18px;font-weight:700;color:#0f172a">Tampilan SIMOTUBA Perlu Dimuat Ulang</h1>' +
-                '<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#475569">Terjadi pembaruan file aplikasi atau cache browser masih menyimpan versi lama. Klik tombol di bawah untuk memuat ulang versi terbaru.</p>' +
+                '<h1 style="margin:0 0 8px;font-size:18px;font-weight:700;color:#0f172a">Gagal Memuat Halaman SIMOTUBA</h1>' +
+                '<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#475569">Berkas modul aplikasi tidak berhasil dimuat atau versi lama masih tersimpan di cache browser.</p>' +
                 (safeDetail
                   ? '<div style="margin:0 0 16px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-family:monospace;font-size:11px;color:#334155;text-align:left;word-break:break-word">' + safeDetail + '</div>'
                   : '') +
-                '<button type="button" onclick="window.__SIMOTUBA_RECOVER__()" style="width:100%;padding:10px 16px;border:none;border-radius:12px;background:#f59e0b;color:#000000;font-weight:700;font-size:13px;cursor:pointer">Muat Ulang Versi Terbaru</button>' +
+                '<button type="button" onclick="window.__SIMOTUBA_RECOVER__()" style="width:100%;padding:10px 16px;border:none;border-radius:12px;background:#f59e0b;color:#000000;font-weight:700;font-size:13px;cursor:pointer">Muat Ulang Halaman</button>' +
               '</div>' +
             '</div>';
         }
@@ -106,8 +100,7 @@
             s.indexOf('loading chunk') !== -1 ||
             s.indexOf('loading css chunk') !== -1 ||
             s.indexOf('importing a module script failed') !== -1 ||
-            s.indexOf('mime type') !== -1 ||
-            s.indexOf('failed to fetch') !== -1
+            s.indexOf('mime type') !== -1
           );
         }
 
@@ -118,11 +111,14 @@
             var target = event && event.target;
             if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
               var src = target.src || target.href || '';
-              if (src.indexOf('fonts.googleapis.com') !== -1 || src.indexOf('fonts.gstatic.com') !== -1) {
+              if (!src || src.indexOf('fonts.googleapis.com') !== -1 || src.indexOf('fonts.gstatic.com') !== -1) {
+                return;
+              }
+              if (target.tagName === 'LINK' && target.rel !== 'stylesheet' && target.rel !== 'modulepreload') {
                 return;
               }
               if (!clearStaleCachesAndReload(false)) {
-                showBootFallback('Gagal memuat file modul/style: ' + src);
+                showBootFallback('Gagal memuat aset aplikasi: ' + src);
               }
               return;
             }
@@ -131,12 +127,6 @@
               if (!clearStaleCachesAndReload(false)) {
                 showBootFallback(msg);
               }
-            } else if (msg) {
-              setTimeout(function () {
-                if (!window.__SIMOTUBA_BOOTED__) {
-                  showBootFallback(msg);
-                }
-              }, 1200);
             }
           },
           true
@@ -152,14 +142,6 @@
             }
           }
         });
-
-        window.setTimeout(function () {
-          if (!window.__SIMOTUBA_BOOTED__) {
-            if (!clearStaleCachesAndReload(false)) {
-              showBootFallback('Aplikasi membutuhkan waktu lebih lama untuk dimuat atau koneksi terputus.');
-            }
-          }
-        }, 10000);
       })();
     </script>
   </head>
