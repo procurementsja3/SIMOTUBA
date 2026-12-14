@@ -13,11 +13,15 @@ export interface PoOperationalSummary {
   actualNettoKg: number;
   remainingKg: number;
   progressPct: number;
+  tolerancePct: number;
+  minClosePct: number;
+  hasReachedMinTolerancePct: boolean;
   isActivePo: boolean;
   isClosedByQuota: boolean;
   isClosedByAllRitsDone: boolean;
   isWaitProgressPo: boolean;
   isOnProgressPo: boolean;
+  isVendorShiftedToOtherPo: boolean;
   displayStatus: string;
   hasOnProgressDelivery: boolean;
   isActiveOrOnProgress: boolean;
@@ -35,6 +39,12 @@ const getTxActualNettoKg = (tx: CoalTransaction): number => {
   return Math.round((tx.nettoTons || 0) * 1000);
 };
 
+const parseActivityMs = (raw?: string | null): number => {
+  if (!raw) return 0;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+};
+
 export function computePoOperationalSummary(
   po: PurchaseOrder,
   schedules: ArrivalSchedule[],
@@ -42,6 +52,12 @@ export function computePoOperationalSummary(
 ): PoOperationalSummary {
   const poNumNorm = (po.poNumber || '').trim().toUpperCase();
   const poSupNorm = normalizeSupplierName(po.supplierName).toUpperCase();
+
+  const isSamePoRef = (itemPoId?: string | null, itemPoNumber?: string | null): boolean => {
+    if (po.id && itemPoId && itemPoId === po.id) return true;
+    const itemNumNorm = (itemPoNumber || '').trim().toUpperCase();
+    return Boolean(poNumNorm && itemNumNorm && itemNumNorm === poNumNorm);
+  };
 
   const poSchedules = schedules.filter((s) => {
     if (s.status === 'CANCELLED') return false;
@@ -74,8 +90,17 @@ export function computePoOperationalSummary(
   let inProgressTxCount = 0;
   let matchedNettoCount = 0;
   let totalNettoKg = 0;
+  let thisPoLatestActivityMs = 0;
+
+  poSchedules.forEach((s) => {
+    const ms = parseActivityMs(s.etaDateTime || s.createdAt);
+    if (ms > thisPoLatestActivityMs) thisPoLatestActivityMs = ms;
+  });
 
   poTransactions.forEach((t) => {
+    const ms = parseActivityMs(t.gateOutTime || t.weighOutTime || t.gateInTime || t.createdAt);
+    if (ms > thisPoLatestActivityMs) thisPoLatestActivityMs = ms;
+
     const nettoKg = getTxActualNettoKg(t);
     if (nettoKg > 0) {
       matchedNettoCount += 1;
@@ -105,18 +130,59 @@ export function computePoOperationalSummary(
   const remainingKg = Math.max(0, rawRemainingKg);
   const progressPct = targetQtyKg > 0 ? (actualNettoKg / targetQtyKg) * 100 : 0;
 
+  const tolerancePct = Number(po.tolerancePercentage) > 0 ? Number(po.tolerancePercentage) : 5;
+  const minClosePct = Math.max(0, 100 - tolerancePct);
+  const hasReachedMinTolerancePct = targetQtyKg > 0 && progressPct >= minClosePct;
+  const hasInsufficientRemainingQuota = targetQtyKg > 0 && rawRemainingKg < MIN_PO_OUTSTANDING_KG;
+
   const isClosedByAllRitsDone =
     po.status === 'ACTIVE' &&
     totalScheduledRits > 0 &&
+    pendingScheduleCount === 0 &&
     completedRits >= totalScheduledRits &&
-    inProgressTxCount === 0;
+    inProgressTxCount === 0 &&
+    (hasReachedMinTolerancePct || hasInsufficientRemainingQuota);
+
   const isClosedByQuota =
     po.status === 'CLOSED' ||
     isClosedByAllRitsDone ||
-    (po.status === 'ACTIVE' && targetQtyKg > 0 && rawRemainingKg < MIN_PO_OUTSTANDING_KG);
+    (po.status === 'ACTIVE' && hasInsufficientRemainingQuota);
+
   const isActivePo = po.status === 'ACTIVE' && !isClosedByQuota;
-  const isOnProgressPo = isActivePo && progressPct > 0;
-  const isWaitProgressPo = isActivePo && progressPct <= 0;
+  const isNoActiveWorkNow = inProgressTxCount === 0 && pendingScheduleCount === 0;
+
+  let hasVendorActivityOnOtherPo = false;
+  if (isActivePo && isNoActiveWorkNow && poSupNorm) {
+    hasVendorActivityOnOtherPo =
+      schedules.some((s) => {
+        if (s.status === 'CANCELLED') return false;
+        const sSup = normalizeSupplierName(s.supplierName).toUpperCase();
+        if (sSup !== poSupNorm) return false;
+        if (!s.poId && !(s.poNumber || '').trim()) return false;
+        if (isSamePoRef(s.poId, s.poNumber)) return false;
+        if (s.status !== 'COMPLETED') return true;
+        return parseActivityMs(s.etaDateTime || s.createdAt) > thisPoLatestActivityMs;
+      }) ||
+      transactions.some((t) => {
+        if (t.status === 'REJECTED') return false;
+        const tSup = normalizeSupplierName(t.supplierName).toUpperCase();
+        if (tSup !== poSupNorm) return false;
+        if (!t.poId && !(t.poNumber || '').trim()) return false;
+        if (isSamePoRef(t.poId, t.poNumber)) return false;
+        if (t.status !== 'COMPLETED') return true;
+        return (
+          parseActivityMs(t.gateOutTime || t.weighOutTime || t.gateInTime || t.createdAt) >
+          thisPoLatestActivityMs
+        );
+      });
+  }
+
+  const isVendorShiftedToOtherPo = isActivePo && isNoActiveWorkNow && hasVendorActivityOnOtherPo;
+  const isWaitingNextSchedule =
+    isActivePo && isNoActiveWorkNow && (totalScheduledRits > 0 || hasVendorActivityOnOtherPo);
+
+  const isWaitProgressPo = isActivePo && (progressPct <= 0 || isWaitingNextSchedule);
+  const isOnProgressPo = isActivePo && !isWaitProgressPo;
   const displayStatus = isClosedByQuota
     ? 'Close PO'
     : isOnProgressPo
@@ -137,11 +203,15 @@ export function computePoOperationalSummary(
     actualNettoKg,
     remainingKg,
     progressPct,
+    tolerancePct,
+    minClosePct,
+    hasReachedMinTolerancePct,
     isActivePo,
     isClosedByQuota,
     isClosedByAllRitsDone,
     isWaitProgressPo,
     isOnProgressPo,
+    isVendorShiftedToOtherPo,
     displayStatus,
     hasOnProgressDelivery,
     isActiveOrOnProgress,

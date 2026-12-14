@@ -2596,13 +2596,17 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                     }`}
                                     title={
                                       poSummary.isClosedByAllRitsDone
-                                        ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${poSummary.completedRits}/${poSummary.totalScheduledRits} rit)`
+                                        ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${poSummary.completedRits}/${poSummary.totalScheduledRits} rit) dan realisasi mencapai batas toleransi (${poSummary.progressPct.toFixed(1)}%)`
                                         : isAutoClosed && po.status !== 'CLOSED'
                                           ? `Otomatis Close PO: sisa stok (${remainingKg.toLocaleString('id-ID')} Kg) sudah habis / kurang dari 1 rit (33.000 Kg)`
                                           : isOnProgressPo
                                             ? `On Progress: progress realisasi sudah berjalan (${poSummary.progressPct.toFixed(1)}%) dan kuota PO masih belum close`
                                             : isWaitProgressPo
-                                              ? 'Wait Progress: progress realisasi masih 0%'
+                                              ? poSummary.progressPct > 0
+                                                ? poSummary.isVendorShiftedToOtherPo
+                                                  ? `Wait Progress: realisasi ${poSummary.progressPct.toFixed(1)}% (sisa ${remainingKg.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${poSummary.minClosePct}%), kedatangan saat ini berjalan di PO lain untuk vendor yang sama`
+                                                  : `Wait Progress: realisasi ${poSummary.progressPct.toFixed(1)}% (sisa ${remainingKg.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${poSummary.minClosePct}%), menunggu jadwal/kedatangan lanjutan`
+                                                : 'Wait Progress: progress realisasi masih 0%'
                                               : undefined
                                     }
                                   >

@@ -1140,11 +1140,13 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       completedRits,
                       inProgressTxCount,
                       remainingRits,
+                      minClosePct,
                       isActivePo,
                       isClosedByQuota,
                       isClosedByAllRitsDone,
                       isWaitProgressPo,
                       isOnProgressPo,
+                      isVendorShiftedToOtherPo,
                       progressPct,
                       displayStatus,
                     } = getPoRitaseSummary(po);
@@ -1235,13 +1237,17 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                           }`}
                           title={
                             isClosedByAllRitsDone
-                              ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${completedRits}/${totalScheduledRits} rit)`
+                              ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${completedRits}/${totalScheduledRits} rit) dan realisasi mencapai batas toleransi (${progressPct.toFixed(1)}%)`
                               : isClosedByQuota && po.status !== 'CLOSED'
                                 ? `Otomatis Close PO: sisa kuota (${remaining.toLocaleString('id-ID')} Kg) kurang dari 1 rit (33.000 Kg)`
                                 : isOnProgressPo
                                   ? `On Progress: progress realisasi sudah berjalan (${progressPct.toFixed(1)}%) dan kuota PO masih belum close (sisa ${remaining.toLocaleString('id-ID')} Kg)`
                                   : isWaitProgressPo
-                                    ? 'Wait Progress: progress realisasi masih 0%'
+                                    ? progressPct > 0
+                                      ? isVendorShiftedToOtherPo
+                                        ? `Wait Progress: realisasi ${progressPct.toFixed(1)}% (sisa ${remaining.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${minClosePct}%), kedatangan saat ini berjalan di PO lain untuk vendor yang sama`
+                                        : `Wait Progress: realisasi ${progressPct.toFixed(1)}% (sisa ${remaining.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${minClosePct}%), menunggu jadwal/kedatangan lanjutan`
+                                      : 'Wait Progress: progress realisasi masih 0%'
                                     : undefined
                           }
                         >
