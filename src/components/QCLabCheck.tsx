@@ -120,7 +120,7 @@ export const QCLabCheck: React.FC<QCLabCheckProps> = ({
   const [inspectorError, setInspectorError] = useState(false);
   const [decisionNotes, setDecisionNotes] = useState('');
   const [assignedStockpile, setAssignedStockpile] = useState(
-    activePo?.destinationStockpile || 'Stockpile Utama'
+    activePo?.destinationStockpile || 'Gudang Batubara'
   );
 
   React.useEffect(() => {
@@ -136,7 +136,7 @@ export const QCLabCheck: React.FC<QCLabCheckProps> = ({
       setDecision(activeTx.qcStatus || 'APPROVED');
       setDecisionNotes(activeTx.qcDecisionNotes || '');
       setAssignedStockpile(
-        activeTx.assignedStockpile || activeTx.unloadingStockpile || activePo?.destinationStockpile || 'Stockpile Utama'
+        activeTx.assignedStockpile || activeTx.unloadingStockpile || activePo?.destinationStockpile || 'Gudang Batubara'
       );
 
       if (activeTx.labResults?.calorieGAR) {

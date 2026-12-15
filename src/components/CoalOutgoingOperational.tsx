@@ -327,7 +327,7 @@ export const CoalOutgoingOperational: React.FC<CoalOutgoingOperationalProps> = (
 
   // Dynamic stockpile suggestions from POs, transactions, and existing outgoing records
   const stockpileSuggestions = useMemo(() => {
-    const set = new Set<string>(['Coal Storage', 'Stockpile Utama', 'Stockpile A', 'Stockpile B']);
+    const set = new Set<string>(['Coal Storage', 'Gudang Batubara', 'Stockpile A', 'Stockpile B']);
     const addNormalized = (raw?: string) => {
       const trimmed = raw?.trim();
       if (!trimmed) return;

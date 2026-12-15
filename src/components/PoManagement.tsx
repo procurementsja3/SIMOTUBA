@@ -28,6 +28,13 @@ import {
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction } from '../types/coal';
 import { normalizeSupplierName } from '../utils/supplierUtils';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
+import {
+  GAR_CALORIE_OPTIONS,
+  formatGarCalorieDisplay,
+  getGarCalorieRangeFromMin,
+  isGarCalorieRange,
+  parseGarCalorieMin,
+} from '../utils/garCalorieUtils';
 
 export interface SupplierPoInputItem {
   id: string;
@@ -37,6 +44,7 @@ export interface SupplierPoInputItem {
   supplierCode: string;
   targetTonnage: string | number;
   tolerancePercentage: string | number;
+  garCalorie: string;
   destinationStockpile: string;
   pricePerTon: string | number;
   notes: string;
@@ -50,7 +58,8 @@ const createDefaultSupplierItem = (index: number): SupplierPoInputItem => ({
   supplierCode: '',
   targetTonnage: '',
   tolerancePercentage: 5,
-  destinationStockpile: 'Stockpile Utama - A1 (Medium Calorie)',
+  garCalorie: '',
+  destinationStockpile: 'Gudang Batubara',
   pricePerTon: 850000,
   notes: '',
 });
@@ -86,6 +95,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   // Column search filters under each table header
   const [colSearchPo, setColSearchPo] = useState('');
   const [colSearchSupplier, setColSearchSupplier] = useState('');
+  const [colSearchGar, setColSearchGar] = useState('');
   const [colSearchQty, setColSearchQty] = useState('');
   const [colSearchReceived, setColSearchReceived] = useState('');
   const [colSearchRemaining, setColSearchRemaining] = useState('');
@@ -96,6 +106,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   const isAnyColFilterActive = Boolean(
     colSearchPo ||
     colSearchSupplier ||
+    colSearchGar ||
     colSearchQty ||
     colSearchReceived ||
     colSearchRemaining ||
@@ -107,6 +118,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   const activeColFilterCount = [
     colSearchPo,
     colSearchSupplier,
+    colSearchGar,
     colSearchQty,
     colSearchReceived,
     colSearchRemaining,
@@ -118,6 +130,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   const handleResetColFilters = () => {
     setColSearchPo('');
     setColSearchSupplier('');
+    setColSearchGar('');
     setColSearchQty('');
     setColSearchReceived('');
     setColSearchRemaining('');
@@ -139,6 +152,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
     pricePerTon: string | number;
     status: 'ACTIVE' | 'CLOSED' | 'HOLD';
     notes: string;
+    garCalorie: string;
     calorieMin: string | number;
     moistureMax: string | number;
     ashMax: string | number;
@@ -151,11 +165,12 @@ export const PoManagement: React.FC<PoManagementProps> = ({
     contractDate: '',
     targetTonnage: '',
     tolerancePercentage: 5,
-    destinationStockpile: 'Stockpile Utama - A1 (Medium Calorie)',
+    destinationStockpile: 'Gudang Batubara',
     pricePerTon: 850000,
     status: 'ACTIVE',
     notes: '',
-    calorieMin: 4200,
+    garCalorie: '5200-5500',
+    calorieMin: 5200,
     moistureMax: 34.0,
     ashMax: 8.0,
     sulfurMax: 0.8,
@@ -257,6 +272,12 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       if (!matchSup && !matchCode && !matchDest) return false;
     }
 
+    // 3b. Col Search: GAR / Kalori
+    if (colSearchGar) {
+      const range = getGarCalorieRangeFromMin(po.specs?.calorieMin);
+      if (range !== colSearchGar) return false;
+    }
+
     // 4. Col Search: Qty PO (Kg)
     if (colSearchQty) {
       const q = colSearchQty.toLowerCase().trim().replace(/[,.]/g, '');
@@ -338,6 +359,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   }, [
     colSearchPo,
     colSearchSupplier,
+    colSearchGar,
     colSearchQty,
     colSearchReceived,
     colSearchRemaining,
@@ -419,6 +441,10 @@ export const PoManagement: React.FC<PoManagementProps> = ({
         setCreateError(`Mohon isi Qty PO (Kg) yang valid pada ${supplierLabel}.`);
         return;
       }
+      if (!sp.garCalorie) {
+        setCreateError(`Mohon pilih GAR/Kalori pada ${supplierLabel}.`);
+        return;
+      }
     }
 
     const newPos: PurchaseOrder[] = supplierItems.map((item, idx) => ({
@@ -430,13 +456,13 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       targetTonnage: Number(item.targetTonnage),
       receivedTonnage: 0,
       pricePerTon: Number(item.pricePerTon) || 850000,
-      destinationStockpile: item.destinationStockpile || 'Stockpile Utama - A1 (Medium Calorie)',
+      destinationStockpile: item.destinationStockpile || 'Gudang Batubara',
       tolerancePercentage: Number(item.tolerancePercentage) || 5,
       notes: item.notes.trim(),
       createdAt: new Date().toISOString(),
       status: 'ACTIVE',
       specs: {
-        calorieMin: 4200,
+        calorieMin: parseGarCalorieMin(item.garCalorie),
         moistureMax: 34.0,
         ashMax: 8.0,
         sulfurMax: 0.8,
@@ -452,6 +478,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
   const handleOpenEditModal = (po: PurchaseOrder) => {
     setEditError(null);
     setEditingPo(po);
+    const mappedGar = getGarCalorieRangeFromMin(po.specs?.calorieMin);
     setEditFormData({
       poNumber: po.poNumber,
       supplierName: po.supplierName,
@@ -459,10 +486,11 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       contractDate: po.contractDate || new Date().toISOString().split('T')[0],
       targetTonnage: po.targetTonnage,
       tolerancePercentage: po.tolerancePercentage ?? 5,
-      destinationStockpile: po.destinationStockpile || 'Stockpile Utama - A1 (Medium Calorie)',
+      destinationStockpile: po.destinationStockpile || 'Gudang Batubara',
       pricePerTon: po.pricePerTon || 850000,
       status: po.status || 'ACTIVE',
       notes: po.notes || '',
+      garCalorie: mappedGar || (po.specs?.calorieMin ? 'LEGACY' : '5200-5500'),
       calorieMin: po.specs?.calorieMin ?? 4200,
       moistureMax: po.specs?.moistureMax ?? 34.0,
       ashMax: po.specs?.ashMax ?? 8.0,
@@ -489,6 +517,10 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       return;
     }
 
+    const resolvedCalorieMin = isGarCalorieRange(editFormData.garCalorie)
+      ? parseGarCalorieMin(editFormData.garCalorie)
+      : Number(editFormData.calorieMin) || 4200;
+
     const updated: PurchaseOrder = {
       ...editingPo,
       poNumber: editFormData.poNumber.trim(),
@@ -500,12 +532,12 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       destinationStockpile:
         editFormData.destinationStockpile.trim() ||
         editingPo.destinationStockpile ||
-        'Stockpile Utama - A1 (Medium Calorie)',
+        'Gudang Batubara',
       pricePerTon: Number(editFormData.pricePerTon) || 850000,
       status: editFormData.status,
       notes: editFormData.notes.trim(),
       specs: {
-        calorieMin: Number(editFormData.calorieMin) || 4200,
+        calorieMin: resolvedCalorieMin,
         moistureMax: Number(editFormData.moistureMax) || 34.0,
         ashMax: Number(editFormData.ashMax) || 8.0,
         sulfurMax: Number(editFormData.sulfurMax) || 0.8,
@@ -898,13 +930,14 @@ export const PoManagement: React.FC<PoManagementProps> = ({
               <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-300 uppercase text-[10px] tracking-wider">
                 <tr>
                   <th className="px-3 py-2.5 whitespace-nowrap">No PO & Tanggal</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap min-w-[116px]">Status</th>
                   <th className="px-3 py-2.5 min-w-[155px]">Supplier Batubara</th>
+                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap min-w-[116px]">GAR / Kalori</th>
                   <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Qty PO (Kg)</th>
                   <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Diterima (Kg)</th>
                   <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Sisa Kuota (Kg)</th>
                   <th className="px-2.5 py-2.5 min-w-[120px]">Progress Realisasi</th>
                   <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Jadwal Ritase</th>
-                  <th className="px-2.5 py-2.5 text-center whitespace-nowrap">Status</th>
                   <th className="px-3 py-2.5 text-center whitespace-nowrap w-[156px] min-w-[152px]">Aksi</th>
                 </tr>
                 {/* BARIS KOLOM PENCARIAN DI BAWAH HEADER */}
@@ -933,6 +966,21 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                     </div>
                   </th>
 
+                  {/* 1b. Status */}
+                  <th className="px-2 py-2">
+                    <select
+                      value={colSearchStatus}
+                      onChange={(e) => setColSearchStatus(e.target.value)}
+                      className="w-full px-1.5 py-1 text-[11px] font-normal normal-case rounded border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs cursor-pointer"
+                    >
+                      <option value="">Semua Status</option>
+                      <option value="WAIT_PROGRESS">Wait Progress</option>
+                      <option value="ON_PROGRESS">On Progress</option>
+                      <option value="CLOSED">PO Close</option>
+                      <option value="HOLD">Ditunda</option>
+                    </select>
+                  </th>
+
                   {/* 2. Supplier Batubara */}
                   <th className="px-2 py-2">
                     <div className="relative flex items-center">
@@ -955,6 +1003,22 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                         </button>
                       )}
                     </div>
+                  </th>
+
+                  {/* 2b. GAR / Kalori */}
+                  <th className="px-2 py-2">
+                    <select
+                      value={colSearchGar}
+                      onChange={(e) => setColSearchGar(e.target.value)}
+                      className="w-full px-1.5 py-1 text-[11px] font-normal normal-case rounded border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs cursor-pointer"
+                    >
+                      <option value="">Semua GAR</option>
+                      {GAR_CALORIE_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
                   </th>
 
                   {/* 3. Qty PO (Kg) */}
@@ -1072,22 +1136,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                     </div>
                   </th>
 
-                  {/* 8. Status */}
-                  <th className="px-2 py-2">
-                    <select
-                      value={colSearchStatus}
-                      onChange={(e) => setColSearchStatus(e.target.value)}
-                      className="w-full px-1.5 py-1 text-[11px] font-normal normal-case rounded border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500 shadow-2xs cursor-pointer"
-                    >
-                      <option value="">Semua Status</option>
-                      <option value="WAIT_PROGRESS">Wait Progress</option>
-                      <option value="ON_PROGRESS">On Progress</option>
-                      <option value="CLOSED">Close PO</option>
-                      <option value="HOLD">Ditunda</option>
-                    </select>
-                  </th>
-
-                  {/* 9. Aksi / Reset */}
+                  {/* 8. Aksi / Reset */}
                   <th className="px-2.5 py-2 text-center whitespace-nowrap">
                     {isAnyColFilterActive ? (
                       <button
@@ -1111,7 +1160,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
               <tbody className="divide-y divide-slate-200 font-mono-num">
                 {filteredPos.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-12 text-center bg-slate-50/50">
+                    <td colSpan={10} className="px-4 py-12 text-center bg-slate-50/50">
                       <div className="flex flex-col items-center justify-center gap-2 max-w-md mx-auto">
                         <Search className="w-8 h-8 text-slate-400" />
                         <p className="text-sm font-bold text-slate-800">Tidak Ada Data PO Yang Cocok</p>
@@ -1153,13 +1202,55 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                     const isAllRitsDone = totalScheduledRits > 0 && completedRits >= totalScheduledRits;
 
                     return (
-                      <tr key={po.id} className="hover:bg-slate-50 transition-colors">
+                      <tr
+                        key={po.id}
+                        className={`transition-colors ${
+                          isClosedByQuota
+                            ? 'bg-red-50/75 hover:bg-red-100/65'
+                            : 'hover:bg-slate-50'
+                        }`}
+                      >
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <span className="font-bold text-amber-800 block text-xs tracking-wide">
                           {po.poNumber}
                         </span>
                         <span className="text-[11px] text-slate-600 font-sans block mt-0.5">
                           {po.contractDate}
+                        </span>
+                      </td>
+
+                      <td className="px-2.5 py-2.5 text-center whitespace-nowrap font-sans">
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
+                            isOnProgressPo
+                              ? 'bg-sky-50 text-sky-800 border-sky-300'
+                              : isWaitProgressPo
+                                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                : isActivePo
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                              : isClosedByQuota
+                                ? 'bg-red-100/70 text-red-700 border-red-200'
+                                : po.status === 'HOLD'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                  : 'bg-slate-100 text-slate-700 border-slate-300'
+                          }`}
+                          title={
+                            isClosedByAllRitsDone
+                              ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${completedRits}/${totalScheduledRits} rit) dan realisasi mencapai batas toleransi (${progressPct.toFixed(1)}%)`
+                              : isClosedByQuota && po.status !== 'CLOSED'
+                                ? `Otomatis Close PO: sisa kuota (${remaining.toLocaleString('id-ID')} Kg) kurang dari 1 rit (33.000 Kg)`
+                                : isOnProgressPo
+                                  ? `On Progress: progress realisasi sudah berjalan (${progressPct.toFixed(1)}%) dan kuota PO masih belum close (sisa ${remaining.toLocaleString('id-ID')} Kg)`
+                                  : isWaitProgressPo
+                                    ? progressPct > 0
+                                      ? isVendorShiftedToOtherPo
+                                        ? `Wait Progress: realisasi ${progressPct.toFixed(1)}% (sisa ${remaining.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${minClosePct}%), kedatangan saat ini berjalan di PO lain untuk vendor yang sama`
+                                        : `Wait Progress: realisasi ${progressPct.toFixed(1)}% (sisa ${remaining.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${minClosePct}%), menunggu jadwal/kedatangan lanjutan`
+                                      : 'Wait Progress: progress realisasi masih 0%'
+                                    : undefined
+                          }
+                        >
+                          {displayStatus}
                         </span>
                       </td>
 
@@ -1170,6 +1261,12 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                             {po.supplierCode}
                           </span>
                         </div>
+                      </td>
+
+                      <td className="px-2.5 py-2.5 text-center whitespace-nowrap">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold font-mono-num bg-amber-50 text-amber-900 border border-amber-200">
+                          {formatGarCalorieDisplay(po.specs?.calorieMin)}
+                        </span>
                       </td>
 
                       <td className="px-2.5 py-2.5 text-right whitespace-nowrap font-bold text-slate-900">
@@ -1220,39 +1317,6 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                                   : `Sisa ${remainingRits} Rit`}
                           </span>
                         </div>
-                      </td>
-
-                      <td className="px-2.5 py-2.5 text-center whitespace-nowrap font-sans">
-                        <span
-                          className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
-                            isOnProgressPo
-                              ? 'bg-sky-50 text-sky-800 border-sky-300'
-                              : isWaitProgressPo
-                                ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                : isActivePo
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                  : po.status === 'HOLD'
-                                    ? 'bg-rose-50 text-rose-800 border-rose-300'
-                                    : 'bg-slate-100 text-slate-700 border-slate-300'
-                          }`}
-                          title={
-                            isClosedByAllRitsDone
-                              ? `Otomatis Close PO: seluruh jadwal ritase sudah selesai (${completedRits}/${totalScheduledRits} rit) dan realisasi mencapai batas toleransi (${progressPct.toFixed(1)}%)`
-                              : isClosedByQuota && po.status !== 'CLOSED'
-                                ? `Otomatis Close PO: sisa kuota (${remaining.toLocaleString('id-ID')} Kg) kurang dari 1 rit (33.000 Kg)`
-                                : isOnProgressPo
-                                  ? `On Progress: progress realisasi sudah berjalan (${progressPct.toFixed(1)}%) dan kuota PO masih belum close (sisa ${remaining.toLocaleString('id-ID')} Kg)`
-                                  : isWaitProgressPo
-                                    ? progressPct > 0
-                                      ? isVendorShiftedToOtherPo
-                                        ? `Wait Progress: realisasi ${progressPct.toFixed(1)}% (sisa ${remaining.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${minClosePct}%), kedatangan saat ini berjalan di PO lain untuk vendor yang sama`
-                                        : `Wait Progress: realisasi ${progressPct.toFixed(1)}% (sisa ${remaining.toLocaleString('id-ID')} Kg, belum mencapai batas toleransi ${minClosePct}%), menunggu jadwal/kedatangan lanjutan`
-                                      : 'Wait Progress: progress realisasi masih 0%'
-                                    : undefined
-                          }
-                        >
-                          {displayStatus}
-                        </span>
                       </td>
 
                       <td className="px-3 py-2.5 whitespace-nowrap font-sans">
@@ -1405,12 +1469,16 @@ export const PoManagement: React.FC<PoManagementProps> = ({
             {paginatedPos.map((po) => {
             const pct = po.targetTonnage > 0 ? (po.receivedTonnage / po.targetTonnage) * 100 : 0;
             const remaining = Math.max(0, po.targetTonnage - po.receivedTonnage);
-            const { isActivePo, isWaitProgressPo, isOnProgressPo, displayStatus } = getPoRitaseSummary(po);
+            const { isActivePo, isClosedByQuota, isWaitProgressPo, isOnProgressPo, displayStatus } = getPoRitaseSummary(po);
 
             return (
               <div
                 key={po.id}
-                className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs hover:border-slate-400 transition-all flex flex-col justify-between"
+                className={`border rounded-xl p-5 shadow-xs transition-all flex flex-col justify-between ${
+                  isClosedByQuota
+                    ? 'bg-red-50/75 border-red-200 hover:border-red-300'
+                    : 'bg-white border-slate-300 hover:border-slate-400'
+                }`}
               >
                 <div>
                   {/* PO Header */}
@@ -1430,9 +1498,11 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                           ? 'bg-amber-50 text-amber-800 border-amber-300'
                           : isActivePo
                             ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                            : po.status === 'HOLD'
-                              ? 'bg-rose-50 text-rose-800 border-rose-300'
-                              : 'bg-slate-100 text-slate-700 border-slate-300'
+                            : isClosedByQuota
+                              ? 'bg-red-100/70 text-red-700 border-red-200'
+                              : po.status === 'HOLD'
+                                ? 'bg-rose-50 text-rose-800 border-rose-300'
+                                : 'bg-slate-100 text-slate-700 border-slate-300'
                     }`}>
                       {displayStatus}
                     </span>
@@ -1476,7 +1546,14 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                   </div>
 
                   <div className="text-xs text-slate-600 space-y-1 mb-4">
-                    <div>Tanggal PO: <span className="text-slate-900 font-semibold font-mono-num">{po.contractDate}</span></div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        Tanggal PO: <span className="text-slate-900 font-semibold font-mono-num">{po.contractDate}</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono-num bg-amber-50 text-amber-900 border border-amber-200">
+                        GAR {formatGarCalorieDisplay(po.specs?.calorieMin)}
+                      </span>
+                    </div>
                     {po.notes && <div className="text-[11px] text-slate-500 italic">Keterangan: "{po.notes}"</div>}
                   </div>
                 </div>
@@ -1795,19 +1872,38 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono-num"
                         />
                       </div>
-                    </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">
-                        Keterangan
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="Contoh: Pengiriman via armada tronton dump"
-                        value={item.notes}
-                        onChange={(e) => handleItemChange(item.id, 'notes', e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
-                      />
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          GAR / Kalori *
+                        </label>
+                        <select
+                          required
+                          value={item.garCalorie}
+                          onChange={(e) => handleItemChange(item.id, 'garCalorie', e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono-num cursor-pointer"
+                        >
+                          <option value="">Pilih GAR / Kalori...</option>
+                          {GAR_CALORIE_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Keterangan
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Contoh: Pengiriman via armada tronton dump"
+                          value={item.notes}
+                          onChange={(e) => handleItemChange(item.id, 'notes', e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1990,20 +2086,37 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                   />
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="text-[11px] font-semibold text-slate-700 block mb-1">
-                    Stockpile Tujuan
+                    GAR / Kalori <span className="text-rose-500">*</span>
                   </label>
-                  <input
-                    type="text"
-                    value={editFormData.destinationStockpile}
-                    onChange={(e) => setEditFormData({ ...editFormData, destinationStockpile: e.target.value })}
-                    placeholder="Contoh: Stockpile Utama - A1"
-                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-amber-500"
-                  />
+                  <select
+                    required
+                    value={editFormData.garCalorie}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditFormData({
+                        ...editFormData,
+                        garCalorie: val,
+                        calorieMin: isGarCalorieRange(val) ? parseGarCalorieMin(val) : editFormData.calorieMin,
+                      });
+                    }}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-amber-500 font-semibold font-mono-num cursor-pointer"
+                  >
+                    {editFormData.garCalorie === 'LEGACY' && (
+                      <option value="LEGACY">
+                        Eksisting ({editFormData.calorieMin} kcal)
+                      </option>
+                    )}
+                    {GAR_CALORIE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label className="text-[11px] font-semibold text-slate-700 block mb-1">
                     Status PO
                   </label>
@@ -2016,6 +2129,19 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                     <option value="CLOSED">CLOSED (Selesai/Tutup)</option>
                     <option value="HOLD">HOLD (Ditangguhkan)</option>
                   </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] font-semibold text-slate-700 block mb-1">
+                    Stockpile Tujuan
+                  </label>
+                  <input
+                    type="text"
+                    value={editFormData.destinationStockpile}
+                    onChange={(e) => setEditFormData({ ...editFormData, destinationStockpile: e.target.value })}
+                    placeholder="Contoh: Gudang Batubara"
+                    className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-amber-500"
+                  />
                 </div>
 
                 <div className="sm:col-span-2">

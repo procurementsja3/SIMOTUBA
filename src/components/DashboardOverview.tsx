@@ -42,6 +42,7 @@ import { SupplierPerformanceChart } from './SupplierPerformanceChart';
 import { StockVsUsageLineChart } from './StockVsUsageLineChart';
 import { CycleDurationParetoChart } from './CycleDurationParetoChart';
 import { computePoOperationalSummary } from '../utils/poStatusUtils';
+import { formatStockpileLocation } from '../utils/stockpileUtils';
 import { getLocalTodayDateKey, getEffectiveScheduleStatus } from '../utils/scheduleStatusUtils';
 import { normalizeSupplierName } from '../utils/supplierUtils';
 import {
@@ -3946,7 +3947,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                         Waktu: <strong className="text-slate-950 font-bold">{checkpoints[2]?.formattedTime} {checkpoints[2]?.formattedTime !== '-' ? 'WIB' : ''}</strong>
                                       </div>
                                       <div className="text-[10px] text-slate-600 truncate">
-                                        Lokasi: {tx.unloadingStockpile || tx.assignedStockpile || 'Stockpile Utama'}
+                                        Lokasi: {formatStockpileLocation(tx.unloadingStockpile || tx.assignedStockpile)}
                                       </div>
                                       <div className="text-[10px] text-slate-600 truncate">
                                         Tally: {tx.unloadingChecker || '-'}

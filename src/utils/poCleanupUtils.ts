@@ -32,7 +32,7 @@ export function createRestoredBorneoPo(receivedTonnage = 410150): PurchaseOrder 
     receivedTonnage,
     status: 'ACTIVE',
     specs: {
-      calorieMin: 4200,
+      calorieMin: 5600,
       moistureMax: 34,
       ashMax: 8,
       sulfurMax: 0.8,
@@ -40,7 +40,7 @@ export function createRestoredBorneoPo(receivedTonnage = 410150): PurchaseOrder 
     },
     tolerancePercentage: 5,
     pricePerTon: 850000,
-    destinationStockpile: 'Stockpile Utama - A1 (Medium Calorie)',
+    destinationStockpile: 'Gudang Batubara',
     notes: '',
     createdAt: '2026-11-11T06:37:35.385Z',
     updatedAt: RESTORED_BORNEO_UPDATED_AT,

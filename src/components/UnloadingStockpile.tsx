@@ -10,6 +10,7 @@ import {
   Calendar
 } from 'lucide-react';
 import { CoalTransaction } from '../types/coal';
+import { formatStockpileLocation } from '../utils/stockpileUtils';
 
 const getLocalDateStr = (d = new Date()) => {
   const year = d.getFullYear();
@@ -210,7 +211,7 @@ export const UnloadingStockpile: React.FC<UnloadingStockpileProps> = ({
                     </div>
                     <div className="text-xs text-slate-300 font-medium truncate">{tx.driverName}</div>
                     <div className="text-[11px] text-sky-400 truncate mt-0.5 font-medium">
-                      📍 {tx.assignedStockpile || 'Stockpile Utama'}
+                      📍 {formatStockpileLocation(tx.assignedStockpile)}
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[11px] text-slate-400 font-mono-num">
                       <span>Muatan: {(tx.grossWeight / 1000).toFixed(2)} T</span>
@@ -239,7 +240,7 @@ export const UnloadingStockpile: React.FC<UnloadingStockpileProps> = ({
 
                   <div className="text-right text-xs">
                     <span className="px-2.5 py-1 text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200 rounded">
-                      Lokasi: {activeTx.assignedStockpile || activeTx.unloadingStockpile || 'Stockpile Utama'}
+                      Lokasi: {formatStockpileLocation(activeTx.assignedStockpile || activeTx.unloadingStockpile)}
                     </span>
                   </div>
                 </div>
@@ -248,7 +249,7 @@ export const UnloadingStockpile: React.FC<UnloadingStockpileProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950/70 p-3.5 rounded-lg border border-slate-800 text-xs">
                   <div>
                     <span className="text-[10px] text-slate-500 block uppercase">Alokasi Stockpile</span>
-                    <strong className="text-xs font-semibold text-sky-700">{activeTx.assignedStockpile || activeTx.unloadingStockpile || 'Stockpile Utama'}</strong>
+                    <strong className="text-xs font-semibold text-sky-700">{formatStockpileLocation(activeTx.assignedStockpile || activeTx.unloadingStockpile)}</strong>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-500 block uppercase">Gross Masuk</span>

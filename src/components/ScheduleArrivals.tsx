@@ -46,6 +46,7 @@ import {
   getEffectiveScheduleStatus as computeEffectiveScheduleStatus,
 } from '../utils/scheduleStatusUtils';
 import { downloadCsvFile } from '../utils/csvUtils';
+import { computePoOperationalSummary } from '../utils/poStatusUtils';
 
 interface SupplierColorTheme {
   dot: string;
@@ -408,7 +409,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     remarks: '',
   });
 
-  const activePos = purchaseOrders.filter((po) => po.status === 'ACTIVE');
+  const activePos = purchaseOrders.filter(
+    (po) =>
+      po.status === 'ACTIVE' &&
+      !computePoOperationalSummary(po, schedules, transactions).isClosedByQuota
+  );
 
   // Date only formatter DD/MM/YYYY
   const formatDateOnly = (dateStr: string) => {
@@ -465,7 +470,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   const MIN_PO_REMAINING_FOR_SCHEDULE_KG = STANDARD_RIT_KG;
 
   const getPoRemainingQuotaKg = (po?: PurchaseOrder | null) =>
-    po ? Math.max(0, Number(po.targetTonnage || 0) - Number(po.receivedTonnage || 0)) : 0;
+    po ? computePoOperationalSummary(po, schedules, transactions).remainingKg : 0;
 
   // Hitung total jadwal aktif yang sudah tersimpan (belum selesai timbang/dibatalkan) agar tidak terjadi double-deduction
   const getPoPendingScheduledStats = (
@@ -2069,7 +2074,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   // Daftar PO & Vendor yang masih memiliki kuota PO tersedia untuk opsi revisi jadwal
   const getEligibleEditPoOptions = (targetSchedule: ArrivalSchedule) => {
     return purchaseOrders
-      .filter((po) => po.status === 'ACTIVE')
+      .filter(
+        (po) =>
+          po.status === 'ACTIVE' &&
+          !computePoOperationalSummary(po, schedules, transactions).isClosedByQuota
+      )
       .map((po) => {
         const actualRemKg = getPoRemainingQuotaKg(po);
         const availKg = getPoBaseAvailableKg(po, targetSchedule.id);
@@ -2138,8 +2147,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     const selectedTargetPo = purchaseOrders.find((p) => p.id === editScheduleData.poId);
 
     if (isChangingPo) {
-      if (!selectedTargetPo || selectedTargetPo.status !== 'ACTIVE') {
-        setEditError('Vendor / PO tujuan tidak ditemukan atau sudah tidak aktif.');
+      const targetPoSummary = selectedTargetPo
+        ? computePoOperationalSummary(selectedTargetPo, schedules, transactions)
+        : null;
+      if (!selectedTargetPo || selectedTargetPo.status !== 'ACTIVE' || targetPoSummary?.isClosedByQuota) {
+        setEditError('Vendor / PO tujuan tidak ditemukan atau sudah berstatus PO Close / tidak aktif.');
         return;
       }
       const actualRemKg = getPoRemainingQuotaKg(selectedTargetPo);
@@ -2777,10 +2789,20 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                             : poExportScope === 'COMPLETED'
                               ? grp.completedCount
                               : grp.totalCount;
+                      const poSummary = grp.matchedPo
+                        ? computePoOperationalSummary(grp.matchedPo, schedules, transactions)
+                        : null;
+                      const isPoClosed = Boolean(
+                        poSummary?.isClosedByQuota || grp.matchedPo?.status === 'CLOSED'
+                      );
                       return (
                         <div
                           key={grp.poKey}
-                          className="rounded-lg border border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30 p-2 flex items-center justify-between gap-2 transition-colors"
+                          className={`rounded-lg border p-2 flex items-center justify-between gap-2 transition-colors ${
+                            isPoClosed
+                              ? 'border-red-200 bg-red-50/75 hover:border-red-300 hover:bg-red-100/60'
+                              : 'border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30'
+                          }`}
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 flex-wrap">
@@ -2790,17 +2812,31 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                               <span className="font-mono-num text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
                                 {scopedCount} Jadwal
                               </span>
-                              {grp.matchedPo?.status && (
-                                <span
-                                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
-                                    grp.matchedPo.status === 'CLOSED'
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                      : 'bg-sky-50 text-sky-800 border-sky-200'
-                                  }`}
-                                >
-                                  {grp.matchedPo.status}
-                                </span>
-                              )}
+                              {grp.matchedPo?.status && (() => {
+                                const badgeLabel = isPoClosed
+                                  ? 'PO Close'
+                                  : grp.matchedPo.status === 'HOLD'
+                                    ? 'HOLD'
+                                    : 'ACTIVE';
+                                return (
+                                  <span
+                                    className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                                      isPoClosed
+                                        ? 'bg-red-100/75 text-red-700 border-red-200'
+                                        : grp.matchedPo.status === 'HOLD'
+                                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                          : 'bg-sky-50 text-sky-800 border-sky-200'
+                                    }`}
+                                    title={
+                                      isPoClosed && poSummary
+                                        ? `PO Close: realisasi ${poSummary.progressPct.toFixed(1)}% (sisa ${poSummary.remainingKg.toLocaleString('id-ID')} Kg)`
+                                        : undefined
+                                    }
+                                  >
+                                    {badgeLabel}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             <div
                               className="text-[10.5px] font-semibold text-slate-700 truncate mt-0.5"
@@ -2983,99 +3019,59 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       {/* Filter Tabs & Quick Action */}
       <div className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-center gap-2.5 text-xs py-1">
-          <span className="text-slate-700 font-bold shrink-0">Filter Status:</span>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('ALL')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'ALL'
-                ? 'bg-gradient-to-b from-amber-200 via-amber-300 to-amber-400/90 border-amber-500 border-b-amber-600 text-slate-950 font-bold shadow-[0_10px_20px_-5px_rgba(217,119,6,0.34),0_4px_8px_-2px_rgba(217,119,6,0.18),inset_0_1px_0_rgba(255,255,255,0.8)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-slate-800 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
+          <label
+            htmlFor="schedule-status-filter-select"
+            className="text-slate-700 font-bold shrink-0"
           >
-            <span>Semua Jadwal</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/85 border border-slate-300/80 text-slate-900 shadow-2xs">
-              {schedules.length}
-            </span>
-          </button>
+            Filter Status:
+          </label>
+          {(() => {
+            const onWayCount = schedules.filter((s) => getEffectiveScheduleStatus(s) === 'ON_WAY').length;
+            const waitCount = schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length;
+            const inProcessCount = schedules.filter((s) => {
+              const eff = getEffectiveScheduleStatus(s);
+              return OPERATIONAL_PROGRESS_STATUSES.has(eff) && eff !== 'COMPLETED' && eff !== 'REJECTED';
+            }).length;
+            const completedCount = schedules.filter((s) => getEffectiveScheduleStatus(s) === 'COMPLETED').length;
+            const overdueCount = schedules.filter((s) => isScheduleOverdue(s)).length;
 
-          <button
-            type="button"
-            onClick={() => setStatusFilter('ON_WAY')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'ON_WAY'
-                ? 'bg-gradient-to-b from-sky-100 via-sky-200 to-sky-300/90 border-sky-500 border-b-sky-600 text-sky-950 font-bold shadow-[0_10px_20px_-5px_rgba(2,132,199,0.34),0_4px_8px_-2px_rgba(2,132,199,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-sky-900 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-sky-400 hover:border-b-sky-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
-          >
-            <span>On Progress</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-sky-200 text-sky-900 shadow-2xs">
-              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'ON_WAY').length}
-            </span>
-          </button>
+            return (
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <select
+                    id="schedule-status-filter-select"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className={`appearance-none pl-3 pr-8 py-2 rounded-lg border text-xs font-bold font-mono-num transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500/40 ${
+                      statusFilter === 'ALL'
+                        ? 'bg-white border-slate-300 text-slate-900 hover:border-amber-400'
+                        : 'bg-amber-50 border-amber-400 text-amber-950'
+                    }`}
+                  >
+                    <option value="ALL">Semua Jadwal ({schedules.length})</option>
+                    <option value="ON_WAY">On Progress ({onWayCount})</option>
+                    <option value="SCHEDULED">Wait Progress ({waitCount})</option>
+                    <option value="IN_PROCESS">Proses Operasional ({inProcessCount})</option>
+                    <option value="COMPLETED">Selesai ({completedCount})</option>
+                    <option value="OVERDUE">Lewat Jadwal ({overdueCount})</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                </div>
 
-          <button
-            type="button"
-            onClick={() => setStatusFilter('SCHEDULED')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'SCHEDULED'
-                ? 'bg-gradient-to-b from-amber-100 via-amber-200 to-amber-300/90 border-amber-500 border-b-amber-600 text-amber-950 font-bold shadow-[0_10px_20px_-5px_rgba(217,119,6,0.34),0_4px_8px_-2px_rgba(217,119,6,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-amber-900 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-amber-400 hover:border-b-amber-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
-          >
-            <span>Wait Progress</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-amber-200 text-amber-900 shadow-2xs">
-              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'SCHEDULED').length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStatusFilter('IN_PROCESS')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'IN_PROCESS'
-                ? 'bg-gradient-to-b from-indigo-100 via-indigo-200 to-indigo-300/90 border-indigo-500 border-b-indigo-600 text-indigo-950 font-bold shadow-[0_10px_20px_-5px_rgba(79,70,229,0.32),0_4px_8px_-2px_rgba(79,70,229,0.16),inset_0_1px_0_rgba(255,255,255,0.85)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-indigo-900 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-indigo-400 hover:border-b-indigo-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
-          >
-            <span>Proses Operasional</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-indigo-200 text-indigo-900 shadow-2xs">
-              {schedules.filter((s) => {
-                const eff = getEffectiveScheduleStatus(s);
-                return OPERATIONAL_PROGRESS_STATUSES.has(eff) && eff !== 'COMPLETED' && eff !== 'REJECTED';
-              }).length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStatusFilter('COMPLETED')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'COMPLETED'
-                ? 'bg-gradient-to-b from-emerald-100 via-emerald-200 to-emerald-300/90 border-emerald-500 border-b-emerald-600 text-emerald-950 font-bold shadow-[0_10px_20px_-5px_rgba(5,150,105,0.34),0_4px_8px_-2px_rgba(5,150,105,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-emerald-800 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-emerald-400 hover:border-b-emerald-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
-          >
-            <span>Selesai</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-emerald-200 text-emerald-800 shadow-2xs">
-              {schedules.filter((s) => getEffectiveScheduleStatus(s) === 'COMPLETED').length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setStatusFilter('OVERDUE')}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-b-[4px] transition-all duration-200 cursor-pointer hover:-translate-y-0.5 active:translate-y-0 ${
-              statusFilter === 'OVERDUE'
-                ? 'bg-gradient-to-b from-rose-100 via-rose-200 to-rose-300/90 border-rose-500 border-b-rose-600 text-rose-950 font-bold shadow-[0_10px_20px_-5px_rgba(225,29,72,0.34),0_4px_8px_-2px_rgba(225,29,72,0.18),inset_0_1px_0_rgba(255,255,255,0.85)]'
-                : 'bg-gradient-to-b from-white via-white to-slate-50/95 border-slate-300/90 border-b-slate-300 text-rose-800 font-semibold shadow-[0_8px_18px_-5px_rgba(15,23,42,0.16),0_3px_6px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:border-rose-400 hover:border-b-rose-500 hover:shadow-[0_12px_22px_-5px_rgba(15,23,42,0.22),0_5px_8px_-2px_rgba(15,23,42,0.1)]'
-            }`}
-          >
-            <span>Lewat Jadwal</span>
-            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-white/90 border border-rose-200 text-rose-800 shadow-2xs">
-              {schedules.filter((s) => isScheduleOverdue(s)).length}
-            </span>
-          </button>
+                {statusFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('ALL')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-[11px] font-semibold transition-colors cursor-pointer"
+                    title="Tampilkan semua jadwal"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Marking Otomatis Jadwal Kedatangan Hari Ini */}

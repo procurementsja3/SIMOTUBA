@@ -52,7 +52,7 @@ export function createScheduleFromBackdateTransaction(
     etaDateTime: etaDate,
     estimatedTonnage: DEFAULT_SCHEDULE_WEIGHT_KG,
     estimatedTruckCount: 1,
-    originMine: tx.assignedStockpile || tx.unloadingStockpile || 'Stockpile Utama',
+    originMine: tx.assignedStockpile || tx.unloadingStockpile || 'Gudang Batubara',
     status: mapTransactionStatusToScheduleStatus(tx.status),
     remarks:
       normalizeRitRemarksFormat(tx.ritRemarks) || `PENGIRIMAN BATUBARA RIT KE-${ritNum}`,

@@ -17,6 +17,7 @@ import { CoalTransaction, PurchaseOrder } from '../types/coal';
 import { WeighbridgeIndicator } from './WeighbridgeIndicator';
 import { calculateToleranceMetrics, validateWeighOutWeights } from '../utils/toleranceUtils';
 import { formatDisplayTicketNumber } from '../utils/ticketUtils';
+import { formatStockpileLocation } from '../utils/stockpileUtils';
 
 const getLocalDateStr = (d = new Date()) => {
   const year = d.getFullYear();
@@ -323,7 +324,7 @@ export const WeighbridgeOutbound: React.FC<WeighbridgeOutboundProps> = ({
                   <div>
                     <span className="text-[10px] text-slate-500 block uppercase">Lokasi Stockpile & Status QC</span>
                     <strong className="text-xs font-semibold text-sky-400 block truncate">
-                      {activeTx.assignedStockpile || activeTx.unloadingStockpile || 'Stockpile Utama'}
+                      {formatStockpileLocation(activeTx.assignedStockpile || activeTx.unloadingStockpile)}
                     </strong>
                     <span className="text-[10px] text-indigo-300 block">
                       {activeTx.qcTime && activeTx.qcStatus

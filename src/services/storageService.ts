@@ -19,6 +19,7 @@ import {
   normalizeAuditLogsSupplier,
 } from '../utils/supplierUtils';
 import { normalizeSchedulesWeightTo33k } from '../utils/scheduleWeightUtils';
+import { revisePoGarCalorieTargets } from '../utils/garCalorieUtils';
 import {
   REMOVED_PO_SCHEDULE_IDS,
   REMOVED_PO_TRANSACTION_IDS,
@@ -542,11 +543,14 @@ export const storageService = {
         parsed,
         Array.isArray(parsedTxs) ? parsedTxs : []
       );
-      const { items, changedIds } = normalizePurchaseOrdersSupplier(cleaned.items);
-      if (cleaned.removedIds.length > 0 || cleaned.restoredBorneoPo || changedIds.length > 0) {
+      const { items: supplierNormalized, changedIds: supplierChangedIds } =
+        normalizePurchaseOrdersSupplier(cleaned.items);
+      const { items, changedIds: garChangedIds } = revisePoGarCalorieTargets(supplierNormalized);
+      const allChangedIds = Array.from(new Set([...supplierChangedIds, ...garChangedIds]));
+      if (cleaned.removedIds.length > 0 || cleaned.restoredBorneoPo || allChangedIds.length > 0) {
         localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(items));
-        if (changedIds.length > 0) {
-          this.markLocalUpserts('po', changedIds);
+        if (allChangedIds.length > 0) {
+          this.markLocalUpserts('po', allChangedIds);
         }
       }
       return items;
@@ -559,7 +563,8 @@ export const storageService = {
   savePurchaseOrders(pos: PurchaseOrder[]): void {
     try {
       const cleaned = sanitizePurchaseOrdersForRemovedPo(pos);
-      const { items } = normalizePurchaseOrdersSupplier(cleaned.items);
+      const { items: supplierNormalized } = normalizePurchaseOrdersSupplier(cleaned.items);
+      const { items } = revisePoGarCalorieTargets(supplierNormalized);
       localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(items));
     } catch (e) {
       console.error('Failed saving POs to storage:', e);

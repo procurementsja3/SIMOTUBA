@@ -184,7 +184,7 @@ export function computePoOperationalSummary(
   const isWaitProgressPo = isActivePo && (progressPct <= 0 || isWaitingNextSchedule);
   const isOnProgressPo = isActivePo && !isWaitProgressPo;
   const displayStatus = isClosedByQuota
-    ? 'Close PO'
+    ? 'PO Close'
     : isOnProgressPo
       ? 'On Progress'
       : isWaitProgressPo
@@ -216,4 +216,48 @@ export function computePoOperationalSummary(
     hasOnProgressDelivery,
     isActiveOrOnProgress,
   };
+}
+
+/**
+ * Menentukan apakah PO berstatus ACTIVE layak otomatis ditutup (CLOSED):
+ * kuota telah terpenuhi / sisa kuota < 1 rit (isClosedByQuota) dan tidak ada lagi
+ * jadwal tertunda maupun truk yang sedang beroperasi.
+ */
+export function canAutoClosePo(summary: PoOperationalSummary): boolean {
+  return (
+    summary.po.status === 'ACTIVE' &&
+    summary.isClosedByQuota &&
+    summary.pendingScheduleCount === 0 &&
+    summary.inProgressTxCount === 0
+  );
+}
+
+/**
+ * Mengubah status PO dari ACTIVE menjadi CLOSED secara otomatis apabila kuota PO
+ * sudah terpenuhi / tidak memiliki sisa kuota dan seluruh jadwal/transaksi sudah selesai.
+ */
+export function reconcilePurchaseOrdersAutoClose(
+  purchaseOrders: PurchaseOrder[],
+  schedules: ArrivalSchedule[],
+  transactions: CoalTransaction[],
+  nowIso: string = new Date().toISOString()
+): { items: PurchaseOrder[]; changedIds: string[] } {
+  if (purchaseOrders.length === 0) {
+    return { items: purchaseOrders, changedIds: [] };
+  }
+
+  const changedIds: string[] = [];
+  const items = purchaseOrders.map((po) => {
+    if (po.status !== 'ACTIVE') return po;
+    const summary = computePoOperationalSummary(po, schedules, transactions);
+    if (!canAutoClosePo(summary)) return po;
+    changedIds.push(po.id);
+    return {
+      ...po,
+      status: 'CLOSED' as const,
+      updatedAt: nowIso,
+    };
+  });
+
+  return { items, changedIds };
 }

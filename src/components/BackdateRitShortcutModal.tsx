@@ -122,7 +122,7 @@ export const BackdateRitShortcutModal: React.FC<BackdateRitShortcutModalProps> =
   const [suratJalanWeightKg, setSuratJalanWeightKg] = useState<string>('');
 
   const [stockpile, setStockpile] = useState<string>(
-    initialPo?.destinationStockpile || 'Stockpile Utama'
+    initialPo?.destinationStockpile || 'Gudang Batubara'
   );
   const [officerName, setOfficerName] = useState<string>(defaultOperatorName);
   const [notes, setNotes] = useState<string>('Input rit susulan (backdate) via shortcut');
@@ -287,10 +287,10 @@ export const BackdateRitShortcutModal: React.FC<BackdateRitShortcutModalProps> =
       weighInOperator: cleanOfficer,
       weighInScaleId: 'WB-BACKDATE',
       initialDiscrepancy: weightPreview.gross - weightPreview.sj,
-      assignedStockpile: stockpile.trim() || selectedPo.destinationStockpile || 'Stockpile Utama',
+      assignedStockpile: stockpile.trim() || selectedPo.destinationStockpile || 'Gudang Batubara',
       unloadingStartTime,
       unloadingEndTime,
-      unloadingStockpile: stockpile.trim() || selectedPo.destinationStockpile || 'Stockpile Utama',
+      unloadingStockpile: stockpile.trim() || selectedPo.destinationStockpile || 'Gudang Batubara',
       unloadingChecker: cleanOfficer,
       cleanDumpVerified: true,
       weighOutTime,
@@ -676,7 +676,7 @@ export const BackdateRitShortcutModal: React.FC<BackdateRitShortcutModalProps> =
                 type="text"
                 value={stockpile}
                 onChange={(e) => setStockpile(e.target.value)}
-                placeholder="Stockpile Utama"
+                placeholder="Gudang Batubara"
                 className="w-full bg-white border border-slate-300 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none"
               />
             </div>

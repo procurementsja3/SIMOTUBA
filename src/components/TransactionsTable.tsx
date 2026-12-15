@@ -40,6 +40,7 @@ import {
   getReceivedTxTimingInfo,
   ReceivedPoGroupSummary,
 } from '../utils/poReceivedPdfUtils';
+import { computePoOperationalSummary } from '../utils/poStatusUtils';
 
 interface TransactionsTableProps {
   transactions: CoalTransaction[];
@@ -1128,27 +1129,47 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                       Kode PO tidak ditemukan.
                     </div>
                   ) : (
-                    filteredReceivedPoGroups.map((group) => (
+                    filteredReceivedPoGroups.map((group) => {
+                      const poSummary = group.matchedPo
+                        ? computePoOperationalSummary(group.matchedPo, schedules, transactions)
+                        : null;
+                      const isPoClosed = Boolean(
+                        poSummary?.isClosedByQuota || group.matchedPo?.status === 'CLOSED'
+                      );
+                      return (
                       <div
                         key={group.poKey}
-                        className="rounded-lg border border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30 p-2 flex items-center justify-between gap-2 transition-colors"
+                        className={`rounded-lg border p-2 flex items-center justify-between gap-2 transition-colors ${
+                          isPoClosed
+                            ? 'border-red-200 bg-red-50/75 hover:border-red-300 hover:bg-red-100/60'
+                            : 'border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30'
+                        }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-mono-num text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-300">
                               {group.poNumber}
                             </span>
-                            {group.matchedPo?.status && (
-                              <span
-                                className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
-                                  group.matchedPo.status === 'CLOSED'
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                    : 'bg-sky-50 text-sky-800 border-sky-200'
-                                }`}
-                              >
-                                {group.matchedPo.status}
-                              </span>
-                            )}
+                            {group.matchedPo?.status && (() => {
+                              const badgeLabel = isPoClosed
+                                ? 'PO Close'
+                                : group.matchedPo.status === 'HOLD'
+                                  ? 'HOLD'
+                                  : 'ACTIVE';
+                              return (
+                                <span
+                                  className={`text-[9.5px] font-bold px-1.5 py-0.5 rounded border ${
+                                    isPoClosed
+                                      ? 'bg-red-100/75 text-red-700 border-red-200'
+                                      : group.matchedPo.status === 'HOLD'
+                                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'bg-sky-50 text-sky-800 border-sky-200'
+                                  }`}
+                                >
+                                  {badgeLabel}
+                                </span>
+                              );
+                            })()}
                           </div>
                           <div
                             className="text-[10.5px] font-semibold text-slate-700 truncate mt-0.5"
@@ -1204,7 +1225,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                           </button>
                         </div>
                       </div>
-                    ))
+                    );
+                    })
                   )}
                 </div>
               </div>
@@ -2584,7 +2606,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                       type="text"
                       value={editForm.assignedStockpile}
                       onChange={(e) => setEditForm({ ...editForm, assignedStockpile: e.target.value })}
-                      placeholder="Contoh: Stockpile Utama"
+                      placeholder="Contoh: Gudang Batubara"
                       className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-amber-500"
                     />
                   </div>

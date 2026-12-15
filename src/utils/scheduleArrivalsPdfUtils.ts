@@ -138,17 +138,22 @@ export function exportScheduleArrivalsPdf({
 
   // Header Banner
   doc.setFillColor(15, 23, 42); // slate-900
-  doc.rect(0, 0, pageWidth, 27, 'F');
+  doc.rect(0, 0, pageWidth, 29, 'F');
   doc.setFillColor(245, 158, 11); // amber-500 accent bar
-  doc.rect(0, 27, pageWidth, 1.5, 'F');
+  doc.rect(0, 29, pageWidth, 1.5, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(7.8);
   doc.setTextColor(251, 191, 36);
-  doc.text('SIMOTUBA · SISTEM MONITORING OPERASIONAL BATUBARA', marginX, 8.5);
+  doc.text('SIMOTUBA · SISTEM MONITORING OPERASIONAL BATUBARA', marginX, 7.6);
 
-  doc.setFontSize(13);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
   doc.setTextColor(255, 255, 255);
+  doc.text('PT SANTOS JAYA ABADI', marginX, 13.6);
+
+  doc.setFontSize(9.8);
+  doc.setTextColor(226, 232, 240);
   const headerTitle = groupByWeek
     ? 'LAPORAN JADWAL PENGIRIMAN — REKAP PER WEEK'
     : weekLabel
@@ -156,10 +161,10 @@ export function exportScheduleArrivalsPdf({
       : poNumber
         ? `LAPORAN JADWAL PENGIRIMAN — KODE PO ${poNumber}`
         : meta.title;
-  doc.text(headerTitle, marginX, 15.8);
+  doc.text(headerTitle, marginX, 19.6);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
+  doc.setFontSize(7.8);
   doc.setTextColor(203, 213, 225);
   const scopeContextParts: string[] = [];
   if (poNumber) {
@@ -179,13 +184,13 @@ export function exportScheduleArrivalsPdf({
     scopeContextParts.push('Cakupan: Seluruh Supplier & PO');
   }
   const filterSubtitle = `Status: ${meta.badgeLabel}  |  ${scopeContextParts.join('  |  ')}`;
-  doc.text(filterSubtitle, marginX, 22);
+  doc.text(filterSubtitle, marginX, 24.8);
 
   doc.setFontSize(7.5);
   doc.setTextColor(148, 163, 184);
-  doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 22, { align: 'right' });
+  doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 24.8, { align: 'right' });
 
-  let cursorY = 34;
+  let cursorY = 35.5;
 
   // KPI Summary Cards (4 cards)
   const kpis = [

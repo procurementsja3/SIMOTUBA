@@ -647,24 +647,60 @@ nav.fixed.bottom-0 {
 
 /* Print Ticket & Weekly Report Styles */
 @media print {
-  body * {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body.printing-ticket-open #app-shell-root {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-ticket-open #app-shell-root > :not([data-printable-ticket-modal="true"]) {
+    display: none !important;
+  }
+
+  body.printing-ticket-open #printable-ticket {
+    position: static !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    border: none !important;
+    visibility: visible !important;
+  }
+
+  body:not(.printing-ticket-open) * {
     visibility: hidden;
   }
-  #printable-ticket,
-  #printable-ticket *,
-  #printable-weekly-report,
-  #printable-weekly-report * {
+
+  body:not(.printing-ticket-open) #printable-weekly-report,
+  body:not(.printing-ticket-open) #printable-weekly-report * {
     visibility: visible;
   }
-  #printable-ticket,
-  #printable-weekly-report {
+
+  body:not(.printing-ticket-open) #printable-weekly-report {
     position: absolute;
     left: 0;
     top: 0;
     width: 100%;
     margin: 0;
     padding: 20px;
-    background: white !important;
-    color: black !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
 }

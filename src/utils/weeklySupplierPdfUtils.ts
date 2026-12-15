@@ -525,19 +525,29 @@ export function exportWeeklySupplierPdf(
 
   // Top Header Band
   doc.setFillColor(15, 23, 42); // slate-900
-  doc.rect(0, 0, pageWidth, 28, 'F');
+  doc.rect(0, 0, pageWidth, 29, 'F');
   doc.setFillColor(245, 158, 11); // amber-500 accent bar
-  doc.rect(0, 28, pageWidth, 1.8, 'F');
+  doc.rect(0, 29, pageWidth, 1.8, 'F');
+
+  doc.setTextColor(251, 191, 36);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.text('SIMOTUBA · SISTEM MONITORING OPERASIONAL BATUBARA', marginX, 8.2);
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.text('SIMOTUBA · RINCIAN PENGIRIMAN BATUBARA PER MINGGU', marginX, 11.5);
+  doc.setFontSize(12.5);
+  doc.text('PT SANTOS JAYA ABADI', marginX, 14.4);
+
+  doc.setTextColor(226, 232, 240);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('RINCIAN PENGIRIMAN BATUBARA PER MINGGU', marginX, 20.2);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8);
   doc.setTextColor(203, 213, 225);
-  doc.text('Breakdown Pengiriman Mingguan & Harian (Tanggal) per Supplier', marginX, 17.5);
+  doc.text('Breakdown Pengiriman Mingguan & Harian (Tanggal) per Supplier', marginX, 25.2);
 
   doc.setFontSize(8);
   doc.setTextColor(253, 230, 138);
@@ -550,7 +560,7 @@ export function exportWeeklySupplierPdf(
     align: 'right',
   });
 
-  let cursorY = 35;
+  let cursorY = 36;
 
   // KPI Summary Cards Row (4 boxes)
   const kpis = [

@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ArrivalSchedule, CoalTransaction, PurchaseOrder } from '../types/coal';
+import { formatGarCalorieDisplay } from './garCalorieUtils';
 import { formatDisplayTicketNumber } from './ticketUtils';
 import { resolveTransactionRitInfo } from './ritUtils';
 import { getISOWeekInfo } from './weeklySupplierPdfUtils';
@@ -220,27 +221,39 @@ export function exportReceivedPoPdf(params: {
 
   // Top Header Banner
   doc.setFillColor(15, 23, 42); // slate-900
-  doc.rect(0, 0, pageWidth, 25, 'F');
+  doc.rect(0, 0, pageWidth, 28.5, 'F');
 
   doc.setFillColor(245, 158, 11); // amber-500 accent bar
-  doc.rect(0, 25, pageWidth, 1.3, 'F');
+  doc.rect(0, 28.5, pageWidth, 1.3, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
+  doc.setFontSize(7.6);
+  doc.setTextColor(251, 191, 36);
+  doc.text('SIMOTUBA · SISTEM MONITORING OPERASIONAL BATUBARA', marginX, 7.6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
   doc.setTextColor(255, 255, 255);
+  doc.text('PT SANTOS JAYA ABADI', marginX, 13.4);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(226, 232, 240);
   const titleText = singlePoNumber
-    ? `SIMOTUBA · REKAP PENERIMAAN BATUBARA PO ${singlePoNumber}`
-    : 'SIMOTUBA · REKAP PENERIMAAN BATUBARA PER KODE PO';
-  doc.text(titleText, marginX, 11);
+    ? `REKAP PENERIMAAN BATUBARA PO ${singlePoNumber}`
+    : 'REKAP PENERIMAAN BATUBARA PER KODE PO';
+  doc.text(titleText, marginX, 19.2);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
+  doc.setFontSize(7.8);
   doc.setTextColor(203, 213, 225);
   const subtitleParts: string[] = [];
   if (singlePoNumber && poGroups[0]) {
     subtitleParts.push(`Supplier: ${poGroups[0].supplierName}`);
     if (poGroups[0].matchedPo?.specs?.calorieMin) {
-      subtitleParts.push(`Spec Min: ${poGroups[0].matchedPo.specs.calorieMin} kcal GAR`);
+      subtitleParts.push(
+        `GAR/Kalori: ${formatGarCalorieDisplay(poGroups[0].matchedPo.specs.calorieMin)} kcal`
+      );
     }
   } else {
     subtitleParts.push(`Total ${poGroups.length} Kode PO Diterima`);
@@ -248,8 +261,8 @@ export function exportReceivedPoPdf(params: {
       subtitleParts.push(`Filter Supplier: ${selectedSupplierLabel}`);
     }
   }
-  doc.text(subtitleParts.join('  ·  '), marginX, 17.5);
-  doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 17.5, { align: 'right' });
+  doc.text(subtitleParts.join('  ·  '), marginX, 24.4);
+  doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 24.4, { align: 'right' });
 
   // KPI Summary Cards
   const totalNettoKg = poGroups.reduce((s, g) => s + g.receivedTonnageKg, 0);
@@ -261,7 +274,7 @@ export function exportReceivedPoPdf(params: {
     totalTargetKg > 0 ? Number(((totalNettoKg / totalTargetKg) * 100).toFixed(1)) : 0;
   const totalRemainingTons = totalTargetKg > 0 ? (totalTargetKg - totalNettoKg) / 1000 : 0;
 
-  let cursorY = 31;
+  let cursorY = 34;
   const kpis = [
     {
       label: 'TOTAL DITERIMA (NETTO)',
@@ -472,7 +485,20 @@ export function exportReceivedPoPdf(params: {
         },
       },
       {
-        content: group.matchedPo?.status === 'CLOSED' ? 'PO CLOSED' : 'PO AKTIF',
+        content:
+          group.matchedPo?.status === 'CLOSED' ||
+          (group.targetTonnageKg > 0 &&
+            (group.remainingKg < 33000 ||
+              group.realizationPct >=
+                Math.max(
+                  0,
+                  100 -
+                    (Number(group.matchedPo?.tolerancePercentage) > 0
+                      ? Number(group.matchedPo?.tolerancePercentage)
+                      : 5)
+                )))
+            ? 'PO CLOSE'
+            : 'PO AKTIF',
         styles: {
           fontStyle: 'bold',
           halign: 'center',

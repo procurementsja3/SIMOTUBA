@@ -208,12 +208,15 @@ export const WeeklySupplierBreakdownModal: React.FC<WeeklySupplierBreakdownModal
             className="mx-auto max-w-4xl bg-white text-slate-900 rounded-xl border border-slate-300 shadow-sm p-5 sm:p-7 space-y-5 print:shadow-none print:border-none print:p-0 print:max-w-none"
           >
             {/* Document Letterhead */}
-            <div className="pb-4 border-b-2 border-amber-500 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="pb-4 border-b-4 border-double border-slate-900 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-widest text-amber-700">
-                  SIMOTUBA · Laporan Operasional Batubara
+                  SIMOTUBA · SISTEM MONITORING OPERASIONAL BATUBARA
                 </div>
-                <h2 className="text-lg font-extrabold text-slate-900 tracking-tight mt-0.5">
+                <div className="text-lg font-black text-slate-900 uppercase tracking-wide mt-0.5 leading-tight">
+                  PT SANTOS JAYA ABADI
+                </div>
+                <h2 className="text-sm font-bold text-slate-800 tracking-tight mt-0.5">
                   Rincian Breakdown Pengiriman Per Minggu &amp; Tanggal
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
