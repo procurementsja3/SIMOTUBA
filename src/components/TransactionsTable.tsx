@@ -131,6 +131,9 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
   const [selectedTimelineTx, setSelectedTimelineTx] = useState<CoalTransaction | null>(null);
   const [isPoDownloadMenuOpen, setIsPoDownloadMenuOpen] = useState(false);
   const [poSearchQuery, setPoSearchQuery] = useState('');
+  const [selectedPoKeys, setSelectedPoKeys] = useState<string[]>([]);
+  const [poDownloadDateFrom, setPoDownloadDateFrom] = useState('');
+  const [poDownloadDateTo, setPoDownloadDateTo] = useState('');
   const poDownloadMenuRef = useRef<HTMLDivElement | null>(null);
   const [editingTx, setEditingTx] = useState<CoalTransaction | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -864,9 +867,59 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     return transactions.filter((tx) => (tx.supplierName || '').trim() === supplierFilter);
   }, [transactions, supplierFilter]);
 
-  const receivedPoGroups = useMemo(
-    () => buildReceivedPoGroups(supplierScopedReceivedTxs, purchaseOrders),
+  const normalizedPoDateRange = useMemo(() => {
+    const rawFrom = poDownloadDateFrom.trim();
+    const rawTo = poDownloadDateTo.trim();
+    if (rawFrom && rawTo && rawFrom > rawTo) {
+      return { from: rawTo, to: rawFrom };
+    }
+    return { from: rawFrom, to: rawTo };
+  }, [poDownloadDateFrom, poDownloadDateTo]);
+
+  const hasPoDownloadDateFilter = Boolean(
+    normalizedPoDateRange.from || normalizedPoDateRange.to
+  );
+
+  const poDownloadPeriodLabel = useMemo(() => {
+    const fmt = (isoDate: string) => {
+      if (!isoDate) return '';
+      const parts = isoDate.split('-');
+      return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : isoDate;
+    };
+    const { from, to } = normalizedPoDateRange;
+    if (from && to) return `${fmt(from)} s/d ${fmt(to)}`;
+    if (from) return `Mulai ${fmt(from)}`;
+    if (to) return `Sampai ${fmt(to)}`;
+    return '';
+  }, [normalizedPoDateRange]);
+
+  const getTxDownloadDateKey = (tx: CoalTransaction): string => {
+    const raw = tx.gateInTime || tx.suratJalanDate || tx.weighOutTime || tx.createdAt || '';
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return raw.trim();
+    return extractLocalDate(raw);
+  };
+
+  const baseReceivedPoCount = useMemo(
+    () => buildReceivedPoGroups(supplierScopedReceivedTxs, purchaseOrders).length,
     [supplierScopedReceivedTxs, purchaseOrders]
+  );
+
+  const dateFilteredReceivedTxs = useMemo(() => {
+    if (!hasPoDownloadDateFilter) return supplierScopedReceivedTxs;
+    const { from, to } = normalizedPoDateRange;
+    return supplierScopedReceivedTxs.filter((tx) => {
+      const dateKey = getTxDownloadDateKey(tx);
+      if (!dateKey) return false;
+      if (from && dateKey < from) return false;
+      if (to && dateKey > to) return false;
+      return true;
+    });
+  }, [supplierScopedReceivedTxs, hasPoDownloadDateFilter, normalizedPoDateRange]);
+
+  const receivedPoGroups = useMemo(
+    () => buildReceivedPoGroups(dateFilteredReceivedTxs, purchaseOrders),
+    [dateFilteredReceivedTxs, purchaseOrders]
   );
 
   const filteredReceivedPoGroups = useMemo(() => {
@@ -879,38 +932,82 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
     );
   }, [receivedPoGroups, poSearchQuery]);
 
-  const totalReceivedPoTons = useMemo(
-    () => receivedPoGroups.reduce((sum, g) => sum + g.receivedTonnageTons, 0),
-    [receivedPoGroups]
+  const selectedPoKeySet = useMemo(() => new Set(selectedPoKeys), [selectedPoKeys]);
+
+  const selectedReceivedPoGroups = useMemo(
+    () => receivedPoGroups.filter((g) => selectedPoKeySet.has(g.poKey)),
+    [receivedPoGroups, selectedPoKeySet]
   );
-  const totalReceivedPoRits = useMemo(
-    () => receivedPoGroups.reduce((sum, g) => sum + g.ritCount, 0),
-    [receivedPoGroups]
+
+  const targetDownloadGroups =
+    selectedReceivedPoGroups.length > 0 ? selectedReceivedPoGroups : receivedPoGroups;
+
+  const totalTargetPoTons = useMemo(
+    () => targetDownloadGroups.reduce((sum, g) => sum + g.receivedTonnageTons, 0),
+    [targetDownloadGroups]
   );
+  const totalTargetPoRits = useMemo(
+    () => targetDownloadGroups.reduce((sum, g) => sum + g.ritCount, 0),
+    [targetDownloadGroups]
+  );
+
+  const allVisiblePoChecked =
+    filteredReceivedPoGroups.length > 0 &&
+    filteredReceivedPoGroups.every((g) => selectedPoKeySet.has(g.poKey));
+
+  const togglePoKeySelection = (poKey: string) => {
+    setSelectedPoKeys((prev) =>
+      prev.includes(poKey) ? prev.filter((k) => k !== poKey) : [...prev, poKey]
+    );
+  };
+
+  const handleToggleAllVisiblePoSelection = () => {
+    const visibleKeys = filteredReceivedPoGroups.map((g) => g.poKey);
+    if (visibleKeys.length === 0) return;
+    if (allVisiblePoChecked) {
+      const visibleSet = new Set(visibleKeys);
+      setSelectedPoKeys((prev) => prev.filter((k) => !visibleSet.has(k)));
+    } else {
+      setSelectedPoKeys((prev) => Array.from(new Set([...prev, ...visibleKeys])));
+    }
+  };
 
   const exportReceivedPoCsv = (groups: ReceivedPoGroupSummary[], singlePoNumber?: string) => {
     const txs = groups.flatMap((g) => g.transactions);
     if (txs.length === 0) return;
-    const slug = (singlePoNumber || supplierFilter || 'semua_PO')
+    const resolvedSinglePo =
+      singlePoNumber || (groups.length === 1 ? groups[0].poNumber : undefined);
+    const slug = (
+      resolvedSinglePo ||
+      (selectedReceivedPoGroups.length > 0 && !singlePoNumber
+        ? `${groups.length}_PO_terpilih`
+        : supplierFilter || 'semua_PO')
+    )
       .replace(/[^a-zA-Z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 32);
+    const periodSuffix = hasPoDownloadDateFilter
+      ? `_${normalizedPoDateRange.from || 'awal'}_sd_${normalizedPoDateRange.to || 'akhir'}`
+      : '';
     const dateStamp = new Date().toISOString().slice(0, 10);
-    const fileName = singlePoNumber
-      ? `rekap_penerimaan_PO_${slug}_${dateStamp}.csv`
-      : `rekap_semua_PO_diterima_${slug}_${dateStamp}.csv`;
+    const fileName = resolvedSinglePo
+      ? `rekap_penerimaan_PO_${slug}${periodSuffix}_${dateStamp}.csv`
+      : `rekap_PO_diterima_${slug}${periodSuffix}_${dateStamp}.csv`;
     downloadCsvFile(fileName, csvHeaders, buildCsvRows(txs));
   };
 
   const handleExportReceivedPoPdf = (groups: ReceivedPoGroupSummary[], singlePoNumber?: string) => {
     if (groups.length === 0) return;
+    const resolvedSinglePo =
+      singlePoNumber || (groups.length === 1 ? groups[0].poNumber : undefined);
     exportReceivedPoPdf({
       poGroups: groups,
       allTransactions: transactions,
       schedules,
       getPoWeightKg: getTransactionPoWeightKg,
       selectedSupplierLabel: supplierFilter || undefined,
-      singlePoNumber,
+      singlePoNumber: resolvedSinglePo,
+      periodLabel: poDownloadPeriodLabel || undefined,
     });
   };
 
@@ -1007,15 +1104,15 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
             <button
               type="button"
               onClick={() => setIsPoDownloadMenuOpen((prev) => !prev)}
-              disabled={receivedPoGroups.length === 0}
+              disabled={baseReceivedPoCount === 0}
               aria-expanded={isPoDownloadMenuOpen}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shadow-xs ${
-                receivedPoGroups.length > 0
+                baseReceivedPoCount > 0
                   ? 'bg-white hover:bg-amber-50 text-slate-800 border-slate-300 hover:border-amber-400 cursor-pointer'
                   : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
               }`}
               title={
-                receivedPoGroups.length > 0
+                baseReceivedPoCount > 0
                   ? 'Download rekap penerimaan (PDF / CSV) per kode PO yang sudah diterima'
                   : 'Belum ada kode PO yang sudah diterima'
               }
@@ -1023,7 +1120,9 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
               <FileDown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span>Download Per Kode PO</span>
               <span className="font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
-                {receivedPoGroups.length}
+                {selectedReceivedPoGroups.length > 0
+                  ? `${selectedReceivedPoGroups.length}/${receivedPoGroups.length}`
+                  : receivedPoGroups.length}
               </span>
               <ChevronDown
                 className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
@@ -1035,7 +1134,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
             {isPoDownloadMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-80 sm:w-96 rounded-xl bg-white border border-slate-300 shadow-xl p-2.5 z-40 space-y-2 text-left"
+                className="absolute right-0 mt-1.5 w-[21rem] sm:w-[26rem] rounded-xl bg-white border border-slate-300 shadow-xl p-2.5 z-40 space-y-2 text-left"
               >
                 <div className="px-1.5 pb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
                   <div>
@@ -1045,7 +1144,7 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                     <div className="text-[10px] text-slate-500">
                       {supplierFilter
                         ? `Filter Supplier: ${supplierFilter}`
-                        : 'Seluruh kode PO yang sudah memiliki penerimaan'}
+                        : 'Ceklist kode PO & tentukan periode tanggal bila perlu'}
                     </div>
                   </div>
                   <button
@@ -1058,15 +1157,62 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   </button>
                 </div>
 
-                {/* Rekap Gabungan Semua Kode PO Diterima */}
-                <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 flex items-center justify-between gap-2">
+                {/* Filter Range Periode Tanggal */}
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-2 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-slate-700">
+                      <Calendar className="w-3 h-3 text-amber-600" />
+                      <span>Periode Tanggal Kedatangan</span>
+                    </span>
+                    {hasPoDownloadDateFilter && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPoDownloadDateFrom('');
+                          setPoDownloadDateTo('');
+                        }}
+                        className="text-[10px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                      >
+                        Reset Tanggal
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+                    <input
+                      type="date"
+                      aria-label="Dari Tanggal"
+                      value={poDownloadDateFrom}
+                      onChange={(e) => setPoDownloadDateFrom(e.target.value)}
+                      className="w-full px-2 py-1 text-[11px] font-mono-num rounded-md border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                    />
+                    <span className="text-[10px] font-semibold text-slate-500">s/d</span>
+                    <input
+                      type="date"
+                      aria-label="Sampai Tanggal"
+                      value={poDownloadDateTo}
+                      onChange={(e) => setPoDownloadDateTo(e.target.value)}
+                      className="w-full px-2 py-1 text-[11px] font-mono-num rounded-md border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Rekap Gabungan Semua atau Kode PO Terpilih */}
+                <div
+                  className={`rounded-lg border p-2 flex items-center justify-between gap-2 ${
+                    selectedReceivedPoGroups.length > 0
+                      ? 'bg-amber-50/80 border-amber-300'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
                   <div className="min-w-0">
                     <div className="text-[11px] font-bold text-slate-900">
-                      Semua Kode PO Diterima ({receivedPoGroups.length} PO)
+                      {selectedReceivedPoGroups.length > 0
+                        ? `Kode PO Terpilih (${selectedReceivedPoGroups.length} dari ${receivedPoGroups.length} PO)`
+                        : `Semua Kode PO Diterima (${receivedPoGroups.length} PO)`}
                     </div>
                     <div className="text-[10px] font-mono-num text-slate-600">
-                      {totalReceivedPoRits} Rit ·{' '}
-                      {totalReceivedPoTons.toLocaleString('id-ID', {
+                      {totalTargetPoRits} Rit ·{' '}
+                      {totalTargetPoTons.toLocaleString('id-ID', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}{' '}
@@ -1076,23 +1222,33 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
+                      disabled={targetDownloadGroups.length === 0}
                       onClick={() => {
-                        handleExportReceivedPoPdf(receivedPoGroups);
+                        handleExportReceivedPoPdf(targetDownloadGroups);
                         setIsPoDownloadMenuOpen(false);
                       }}
-                      className="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10.5px] font-bold transition-colors cursor-pointer"
-                      title="Download PDF rekap seluruh kode PO diterima"
+                      className="px-2 py-1 rounded-md bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      title={
+                        selectedReceivedPoGroups.length > 0
+                          ? `Download PDF ${selectedReceivedPoGroups.length} kode PO terpilih`
+                          : 'Download PDF rekap seluruh kode PO diterima'
+                      }
                     >
                       PDF
                     </button>
                     <button
                       type="button"
+                      disabled={targetDownloadGroups.length === 0}
                       onClick={() => {
-                        exportReceivedPoCsv(receivedPoGroups);
+                        exportReceivedPoCsv(targetDownloadGroups);
                         setIsPoDownloadMenuOpen(false);
                       }}
-                      className="px-2 py-1 rounded-md bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer"
-                      title="Download CSV/Excel rekap seluruh kode PO diterima"
+                      className="px-2 py-1 rounded-md bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300 text-[10.5px] font-bold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      title={
+                        selectedReceivedPoGroups.length > 0
+                          ? `Download CSV/Excel ${selectedReceivedPoGroups.length} kode PO terpilih`
+                          : 'Download CSV/Excel rekap seluruh kode PO diterima'
+                      }
                     >
                       CSV
                     </button>
@@ -1122,11 +1278,37 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   </div>
                 )}
 
+                {/* Bar Kontrol Ceklist Kode PO */}
+                {filteredReceivedPoGroups.length > 0 && (
+                  <div className="flex items-center justify-between px-1 text-[10.5px]">
+                    <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={allVisiblePoChecked}
+                        onChange={handleToggleAllVisiblePoSelection}
+                        className="w-3.5 h-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                      />
+                      <span>Pilih Semua ({filteredReceivedPoGroups.length} PO)</span>
+                    </label>
+                    {selectedPoKeys.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPoKeys([])}
+                        className="text-[10px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        Bersihkan ({selectedPoKeys.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Daftar Masing-Masing Kode PO yang Sudah Diterima */}
-                <div className="max-h-64 overflow-y-auto space-y-1.5 pr-0.5">
+                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-0.5">
                   {filteredReceivedPoGroups.length === 0 ? (
                     <div className="py-4 text-center text-[11px] text-slate-500">
-                      Kode PO tidak ditemukan.
+                      {hasPoDownloadDateFilter
+                        ? 'Tidak ada data penerimaan PO pada periode tanggal ini.'
+                        : 'Kode PO tidak ditemukan.'}
                     </div>
                   ) : (
                     filteredReceivedPoGroups.map((group) => {
@@ -1136,16 +1318,29 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                       const isPoClosed = Boolean(
                         poSummary?.isClosedByQuota || group.matchedPo?.status === 'CLOSED'
                       );
+                      const isChecked = selectedPoKeySet.has(group.poKey);
                       return (
                       <div
                         key={group.poKey}
                         className={`rounded-lg border p-2 flex items-center justify-between gap-2 transition-colors ${
-                          isPoClosed
-                            ? 'border-red-200 bg-red-50/75 hover:border-red-300 hover:bg-red-100/60'
-                            : 'border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30'
+                          isChecked
+                            ? isPoClosed
+                              ? 'border-red-400 bg-red-100/70 ring-1 ring-red-300'
+                              : 'border-amber-400 bg-amber-50/70 ring-1 ring-amber-300'
+                            : isPoClosed
+                              ? 'border-red-200 bg-red-50/75 hover:border-red-300 hover:bg-red-100/60'
+                              : 'border-slate-200 hover:border-amber-300 bg-white hover:bg-amber-50/30'
                         }`}
                       >
-                        <div className="min-w-0">
+                        <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => togglePoKeySelection(group.poKey)}
+                            aria-label={`Pilih Kode PO ${group.poNumber}`}
+                            className="mt-0.5 w-3.5 h-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0 cursor-pointer"
+                          />
+                          <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-mono-num text-[11px] font-extrabold px-1.5 py-0.5 rounded bg-amber-50 text-amber-950 border border-amber-300">
                               {group.poNumber}
@@ -1198,7 +1393,8 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                               </span>
                             )}
                           </div>
-                        </div>
+                          </div>
+                        </label>
 
                         <div className="flex items-center gap-1 shrink-0">
                           <button

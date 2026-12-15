@@ -192,6 +192,7 @@ export function exportReceivedPoPdf(params: {
   getPoWeightKg: (tx: CoalTransaction) => number;
   selectedSupplierLabel?: string;
   singlePoNumber?: string;
+  periodLabel?: string;
 }): void {
   const {
     poGroups,
@@ -200,6 +201,7 @@ export function exportReceivedPoPdf(params: {
     getPoWeightKg,
     selectedSupplierLabel,
     singlePoNumber,
+    periodLabel,
   } = params;
 
   if (poGroups.length === 0) return;
@@ -260,6 +262,9 @@ export function exportReceivedPoPdf(params: {
     if (selectedSupplierLabel) {
       subtitleParts.push(`Filter Supplier: ${selectedSupplierLabel}`);
     }
+  }
+  if (periodLabel) {
+    subtitleParts.push(`Periode: ${periodLabel}`);
   }
   doc.text(subtitleParts.join('  ·  '), marginX, 24.4);
   doc.text(`Dicetak: ${printedAt}`, pageWidth - marginX, 24.4, { align: 'right' });
