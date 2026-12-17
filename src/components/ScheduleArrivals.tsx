@@ -4974,9 +4974,10 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
         const isTodayEta = isScheduleEtaToday(detailSchedule);
         const isOverdue = isScheduleOverdue(detailSchedule);
         const supplierColor = getSupplierColor(detailSchedule.supplierName);
-        const poRemaining = matchedPo
-          ? Math.max(0, Number(matchedPo.targetTonnage || 0) - Number(matchedPo.receivedTonnage || 0))
+        const matchedPoSummary = matchedPo
+          ? computePoOperationalSummary(matchedPo, schedules, transactions)
           : null;
+        const poRemaining = matchedPoSummary ? matchedPoSummary.remainingKg : null;
 
         return (
           <div
@@ -5136,7 +5137,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">
                           <div className="text-[10px] font-sans text-slate-500">Sudah Diterima PO</div>
                           <div className="font-bold text-emerald-700">
-                            {Number(matchedPo.receivedTonnage || 0).toLocaleString('id-ID')} Kg
+                            {Math.round(matchedPoSummary?.actualNettoKg ?? 0).toLocaleString('id-ID')} Kg
                           </div>
                         </div>
                         <div className="bg-white border border-slate-200 rounded-lg px-3 py-2">

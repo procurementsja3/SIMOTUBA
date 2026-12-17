@@ -288,27 +288,30 @@ export const PoManagement: React.FC<PoManagementProps> = ({
 
     // 5. Col Search: Diterima (Kg)
     if (colSearchReceived) {
+      const { actualNettoKg } = getPoRitaseSummary(po);
+      const roundedRec = Math.round(actualNettoKg);
       const q = colSearchReceived.toLowerCase().trim().replace(/[,.]/g, '');
-      const rawRec = String(po.receivedTonnage);
-      const formattedRec = po.receivedTonnage.toLocaleString('id-ID');
+      const rawRec = String(roundedRec);
+      const formattedRec = roundedRec.toLocaleString('id-ID');
       if (!rawRec.includes(q) && !formattedRec.includes(colSearchReceived.trim())) return false;
     }
 
     // 6. Col Search: Sisa Kuota (Kg)
     if (colSearchRemaining) {
-      const remaining = Math.max(0, po.targetTonnage - po.receivedTonnage);
+      const { remainingKg } = getPoRitaseSummary(po);
+      const roundedRem = Math.round(remainingKg);
       const q = colSearchRemaining.toLowerCase().trim().replace(/[,.]/g, '');
-      const rawRem = String(remaining);
-      const formattedRem = remaining.toLocaleString('id-ID');
+      const rawRem = String(roundedRem);
+      const formattedRem = roundedRem.toLocaleString('id-ID');
       if (!rawRem.includes(q) && !formattedRem.includes(colSearchRemaining.trim())) return false;
     }
 
     // 7. Col Search: Progress Realisasi (%)
     if (colSearchProgress) {
-      const pct = po.targetTonnage > 0 ? (po.receivedTonnage / po.targetTonnage) * 100 : 0;
+      const { progressPct } = getPoRitaseSummary(po);
       const q = colSearchProgress.toLowerCase().trim().replace('%', '');
-      const pctStr = pct.toFixed(1);
-      const pctFloor = Math.floor(pct).toString();
+      const pctStr = progressPct.toFixed(1);
+      const pctFloor = Math.floor(progressPct).toString();
       if (!pctStr.includes(q) && !pctFloor.includes(q)) return false;
     }
 
@@ -376,35 +379,15 @@ export const PoManagement: React.FC<PoManagementProps> = ({
 
   // Aggregated KPIs (Sisa Kuota Pengiriman disamakan dengan Sisa Outstanding PO di Dashboard: minimal 33.000 Kg / 33 Ton)
   const MIN_OUTSTANDING_PO_KG = 33000;
-  const getPoActualNettoKg = (po: PurchaseOrder): number => {
-    const normPoNum = (po.poNumber || '').trim().toLowerCase();
-    let matchedCount = 0;
-    let totalNetto = 0;
-    transactions.forEach((tx) => {
-      if (tx.status === 'REJECTED') return;
-      const samePo =
-        (po.id && tx.poId === po.id) ||
-        (Boolean(normPoNum) && (tx.poNumber || '').trim().toLowerCase() === normPoNum);
-      if (!samePo) return;
-      const netto =
-        typeof tx.nettoWeight === 'number' && tx.nettoWeight > 0
-          ? tx.nettoWeight
-          : tx.grossWeight && tx.tareWeight && tx.grossWeight > tx.tareWeight
-            ? tx.grossWeight - tx.tareWeight
-            : (tx.nettoTons || 0) * 1000;
-      if (netto > 0) {
-        matchedCount += 1;
-        totalNetto += netto;
-      }
-    });
-    return matchedCount > 0 ? totalNetto : Math.max(0, Number(po.receivedTonnage || 0));
-  };
 
   const totalQtyTon = filteredPos.reduce((acc, p) => acc + (p.targetTonnage || 0), 0);
-  const totalReceivedTon = filteredPos.reduce((acc, p) => acc + (p.receivedTonnage || 0), 0);
+  const totalReceivedTon = filteredPos.reduce(
+    (acc, p) => acc + getPoRitaseSummary(p).actualNettoKg,
+    0
+  );
   const poRemainingEntries = filteredPos.map((p) => ({
     po: p,
-    remainingKg: Number(p.targetTonnage || 0) - getPoActualNettoKg(p),
+    remainingKg: Number(p.targetTonnage || 0) - getPoRitaseSummary(p).actualNettoKg,
   }));
   const totalRemainingTon = poRemainingEntries.reduce(
     (acc, item) => acc + (item.remainingKg >= MIN_OUTSTANDING_PO_KG ? item.remainingKg : 0),
@@ -811,7 +794,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                   <div className="space-y-1">
                     <div className="flex items-center justify-between text-[11px] font-mono-num">
                       <span className="text-slate-600">
-                        Realisasi: <strong className="text-emerald-800">{item.po.receivedTonnage.toLocaleString('id-ID')}</strong> / {item.po.targetTonnage.toLocaleString('id-ID')} Kg
+                        Realisasi: <strong className="text-emerald-800">{Math.round(item.actualNettoKg).toLocaleString('id-ID')}</strong> / {item.po.targetTonnage.toLocaleString('id-ID')} Kg
                       </span>
                       <span className="font-bold text-slate-900">{item.progressPct.toFixed(1)}%</span>
                     </div>
@@ -1182,13 +1165,13 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                   </tr>
                 ) : (
                   paginatedPos.map((po) => {
-                    const pct = po.targetTonnage > 0 ? (po.receivedTonnage / po.targetTonnage) * 100 : 0;
-                    const remaining = Math.max(0, po.targetTonnage - po.receivedTonnage);
                     const {
                       totalScheduledRits,
                       completedRits,
                       inProgressTxCount,
                       remainingRits,
+                      actualNettoKg,
+                      remainingKg,
                       minClosePct,
                       isActivePo,
                       isClosedByQuota,
@@ -1199,6 +1182,8 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       progressPct,
                       displayStatus,
                     } = getPoRitaseSummary(po);
+                    const pct = progressPct;
+                    const remaining = remainingKg;
                     const isAllRitsDone = totalScheduledRits > 0 && completedRits >= totalScheduledRits;
 
                     return (
@@ -1274,11 +1259,11 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       </td>
 
                       <td className="px-2.5 py-2.5 text-right whitespace-nowrap font-bold text-emerald-800">
-                        {po.receivedTonnage.toLocaleString('id-ID')} Kg
+                        {Math.round(actualNettoKg).toLocaleString('id-ID')} Kg
                       </td>
 
                       <td className="px-2.5 py-2.5 text-right whitespace-nowrap font-bold text-amber-800">
-                        {remaining.toLocaleString('id-ID')} Kg
+                        {Math.round(remaining).toLocaleString('id-ID')} Kg
                       </td>
 
                       <td className="px-2.5 py-2.5 font-sans">
@@ -1467,9 +1452,18 @@ export const PoManagement: React.FC<PoManagementProps> = ({
           <div className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {paginatedPos.map((po) => {
-            const pct = po.targetTonnage > 0 ? (po.receivedTonnage / po.targetTonnage) * 100 : 0;
-            const remaining = Math.max(0, po.targetTonnage - po.receivedTonnage);
-            const { isActivePo, isClosedByQuota, isWaitProgressPo, isOnProgressPo, displayStatus } = getPoRitaseSummary(po);
+            const {
+              actualNettoKg,
+              remainingKg,
+              progressPct,
+              isActivePo,
+              isClosedByQuota,
+              isWaitProgressPo,
+              isOnProgressPo,
+              displayStatus,
+            } = getPoRitaseSummary(po);
+            const pct = progressPct;
+            const remaining = remainingKg;
 
             return (
               <div
@@ -1527,11 +1521,11 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       </div>
                       <div>
                         <span className="text-slate-500 block text-[10px]">Diterima</span>
-                        <strong className="text-emerald-800">{po.receivedTonnage.toLocaleString('id-ID')} Kg</strong>
+                        <strong className="text-emerald-800">{Math.round(actualNettoKg).toLocaleString('id-ID')} Kg</strong>
                       </div>
                       <div>
                         <span className="text-slate-500 block text-[10px]">Sisa</span>
-                        <strong className="text-amber-800">{remaining.toLocaleString('id-ID')} Kg</strong>
+                        <strong className="text-amber-800">{Math.round(remaining).toLocaleString('id-ID')} Kg</strong>
                       </div>
                     </div>
                   </div>
@@ -2218,7 +2212,9 @@ export const PoManagement: React.FC<PoManagementProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-600">Realisasi Diterima:</span>
-                <span className="font-mono-num text-emerald-700">{deletingPo.receivedTonnage.toLocaleString('id-ID')} Kg</span>
+                <span className="font-mono-num text-emerald-700">
+                  {Math.round(getPoRitaseSummary(deletingPo).actualNettoKg).toLocaleString('id-ID')} Kg
+                </span>
               </div>
             </div>
 

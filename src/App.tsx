@@ -2025,29 +2025,6 @@ export default function App() {
     const nowIso = new Date().toISOString();
     const updatedTxs = transactions.filter((t) => t.id !== txId);
 
-    // Roll back PO receivedTonnage if this transaction was COMPLETED
-    const nettoKgToRollback =
-      targetTx.status === 'COMPLETED'
-        ? targetTx.nettoWeight || Math.round((targetTx.nettoTons || 0) * 1000)
-        : 0;
-    const updatedPos =
-      nettoKgToRollback > 0 && targetTx.poId
-        ? purchaseOrders.map((po) => {
-            if (po.id === targetTx.poId) {
-              const nextReceived = Math.max(
-                0,
-                Math.round((po.receivedTonnage || 0) - nettoKgToRollback)
-              );
-              return { ...po, receivedTonnage: nextReceived, updatedAt: nowIso };
-            }
-            return po;
-          })
-        : purchaseOrders;
-    const affectedPo: PurchaseOrder | null =
-      nettoKgToRollback > 0 && targetTx.poId
-        ? updatedPos.find((po) => po.id === targetTx.poId) || null
-        : null;
-
     // Revert linked schedule status back to SCHEDULED if no other transaction references it
     const shouldRevertSchedule =
       Boolean(targetTx.scheduleId) &&
@@ -2064,6 +2041,42 @@ export default function App() {
         ? updatedSchs.find((s) => s.id === targetTx.scheduleId && s.status === 'SCHEDULED') || null
         : null;
 
+    // Roll back PO receivedTonnage fallback if no weighed transactions remain, then reconcile with remaining transactions
+    const nettoKgToRollback =
+      targetTx.status !== 'REJECTED'
+        ? targetTx.nettoWeight || Math.round((targetTx.nettoTons || 0) * 1000)
+        : 0;
+    const baseRolledBackPos =
+      nettoKgToRollback > 0 && targetTx.poId
+        ? purchaseOrders.map((po) => {
+            if (po.id === targetTx.poId) {
+              const nextReceived = Math.max(
+                0,
+                Math.round((po.receivedTonnage || 0) - nettoKgToRollback)
+              );
+              return { ...po, receivedTonnage: nextReceived, updatedAt: nowIso };
+            }
+            return po;
+          })
+        : purchaseOrders;
+    const poReconciled = reconcilePurchaseOrdersAutoClose(
+      baseRolledBackPos,
+      updatedSchs,
+      updatedTxs,
+      nowIso
+    );
+    const updatedPos = poReconciled.items;
+    const targetPoWasUpdated =
+      Boolean(targetTx.poId) &&
+      (nettoKgToRollback > 0 || poReconciled.changedIds.includes(targetTx.poId));
+    const affectedPo: PurchaseOrder | null =
+      targetPoWasUpdated && targetTx.poId
+        ? updatedPos.find((po) => po.id === targetTx.poId) || null
+        : null;
+    const poUpsertIds = Array.from(
+      new Set([...(affectedPo ? [affectedPo.id] : []), ...poReconciled.changedIds])
+    );
+
     const auditEntry = buildAuditEntry(
       'DELETE_TRANSACTION',
       'TRANSACTION',
@@ -2072,8 +2085,8 @@ export default function App() {
     );
 
     storageService.markLocalDeletes('transaction', [txId]);
-    if (affectedPo) {
-      storageService.markLocalUpserts('po', [affectedPo.id]);
+    if (poUpsertIds.length > 0) {
+      storageService.markLocalUpserts('po', poUpsertIds);
     }
     if (affectedSchedule) {
       storageService.markLocalUpserts('schedule', [affectedSchedule.id]);
@@ -2081,7 +2094,7 @@ export default function App() {
 
     setTransactions(updatedTxs);
     storageService.saveTransactions(updatedTxs);
-    if (affectedPo) {
+    if (poUpsertIds.length > 0) {
       setPurchaseOrders(updatedPos);
       storageService.savePurchaseOrders(updatedPos);
     }
@@ -2656,24 +2669,45 @@ export default function App() {
     setTransactions(updated);
     storageService.saveTransactions(updated);
     const updatedSchs = syncLinkedScheduleStatusLocal(targetTx, 'GATE_OUT');
+    const poReconciled = reconcilePurchaseOrdersAutoClose(
+      purchaseOrders,
+      updatedSchs,
+      updated,
+      nowIso
+    );
+    const nextPosAfterWeighOut =
+      poReconciled.changedIds.length > 0 ? poReconciled.items : purchaseOrders;
+    if (poReconciled.changedIds.length > 0) {
+      storageService.markLocalUpserts('po', poReconciled.changedIds);
+      setPurchaseOrders(nextPosAfterWeighOut);
+      storageService.savePurchaseOrders(nextPosAfterWeighOut);
+    }
     const nextLogs = appendLocalAuditLog(auditEntry);
 
     const updatedTx = updated.find((t) => t.id === txId);
     const linkedSch = targetTx.scheduleId
       ? updatedSchs.find((s) => s.id === targetTx.scheduleId) || null
       : null;
+    const syncedPo =
+      targetTx.poId && poReconciled.changedIds.includes(targetTx.poId)
+        ? nextPosAfterWeighOut.find((p) => p.id === targetTx.poId) || null
+        : null;
     if (updatedTx) {
       void persistToSimotubaFirebase(
         () =>
           simotubaFirestoreService.saveTransactionBundle({
             transaction: updatedTx,
             schedule: linkedSch,
+            po: syncedPo,
           }),
         `Timbang Keluar ${targetTx.vehiclePlate}`,
         () => {
           storageService.markCloudUpsertsAcked('transaction', [updatedTx.id]);
           if (linkedSch) {
             storageService.markCloudUpsertsAcked('schedule', [linkedSch.id]);
+          }
+          if (syncedPo) {
+            storageService.markCloudUpsertsAcked('po', [syncedPo.id]);
           }
         }
       );
@@ -2687,8 +2721,13 @@ export default function App() {
     promptSheetMutation({
       title: `Simpan Data Timbang Keluar & Netto (${targetTx.vehiclePlate}) ke Google Sheets?`,
       description: `Berat Tare ${tareWeight.toLocaleString('id-ID')} kg dan Netto ${metrics.nettoTons.toFixed(2)} Ton akan disimpan ke tab DATA_TRANSAKSI_TIMBANGAN.`,
-      affectedTabs: [SHEET_TABS.TRANSACTIONS, SHEET_TABS.SCHEDULES, SHEET_TABS.AUDIT],
-      nextPos: purchaseOrders,
+      affectedTabs: [
+        SHEET_TABS.TRANSACTIONS,
+        SHEET_TABS.SCHEDULES,
+        ...(poReconciled.changedIds.length > 0 ? [SHEET_TABS.PO] : []),
+        SHEET_TABS.AUDIT,
+      ],
+      nextPos: nextPosAfterWeighOut,
       nextSchs: updatedSchs,
       nextTxs: updated,
       nextLogs,
@@ -2727,16 +2766,10 @@ export default function App() {
     const nettoKgAdded = finalTx.nettoWeight || (finalTx.nettoTons || 0) * 1000;
     const targetPoId = finalTx.poId;
     const targetPo = purchaseOrders.find((po) => po.id === targetPoId);
-    const nextReceivedTonnageKg = Math.round((targetPo?.receivedTonnage || 0) + nettoKgAdded);
 
     const updatedSchs = syncLinkedScheduleStatusLocal(finalTx, 'COMPLETED');
-    const baseUpdatedPos = purchaseOrders.map((po) =>
-      po.id === targetPoId
-        ? { ...po, receivedTonnage: nextReceivedTonnageKg, updatedAt: nowIso }
-        : po
-    );
     const poAutoClose = reconcilePurchaseOrdersAutoClose(
-      baseUpdatedPos,
+      purchaseOrders,
       updatedSchs,
       updated,
       nowIso
@@ -2843,15 +2876,9 @@ export default function App() {
     const nettoKgAdded = finalTx.nettoWeight || Math.round((finalTx.nettoTons || 0) * 1000);
     const targetPoId = finalTx.poId;
     const targetPo = purchaseOrders.find((po) => po.id === targetPoId);
-    const nextReceivedTonnageKg = Math.round((targetPo?.receivedTonnage || 0) + nettoKgAdded);
 
-    const baseUpdatedPos = purchaseOrders.map((po) =>
-      po.id === targetPoId
-        ? { ...po, receivedTonnage: nextReceivedTonnageKg, updatedAt: nowIso }
-        : po
-    );
     const poAutoClose = reconcilePurchaseOrdersAutoClose(
-      baseUpdatedPos,
+      purchaseOrders,
       updatedSchs,
       updatedTxs,
       nowIso
@@ -2935,9 +2962,15 @@ export default function App() {
 
     let updatedPos = purchaseOrders;
     let poDeltaUpdate: { poId: string; receivedTonnage: number } | null = null;
-    if (existingTx.status === 'COMPLETED' && stampedTx.status === 'COMPLETED') {
-      const oldNetto = existingTx.nettoWeight || (existingTx.nettoTons || 0) * 1000;
-      const newNetto = stampedTx.nettoWeight || (stampedTx.nettoTons || 0) * 1000;
+    if (existingTx.status !== 'REJECTED' || stampedTx.status !== 'REJECTED') {
+      const oldNetto =
+        existingTx.status !== 'REJECTED'
+          ? existingTx.nettoWeight || (existingTx.nettoTons || 0) * 1000
+          : 0;
+      const newNetto =
+        stampedTx.status !== 'REJECTED'
+          ? stampedTx.nettoWeight || (stampedTx.nettoTons || 0) * 1000
+          : 0;
       const deltaKg = newNetto - oldNetto;
       if (deltaKg !== 0) {
         const targetPo = purchaseOrders.find((po) => po.id === stampedTx.poId);

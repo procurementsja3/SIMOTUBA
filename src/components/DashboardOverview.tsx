@@ -1502,7 +1502,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                           <span className="text-slate-600">
                             Realisasi:{' '}
                             <strong className="text-emerald-800">
-                              {item.po.receivedTonnage.toLocaleString('id-ID')}
+                              {item.actualNettoKg.toLocaleString('id-ID')}
                             </strong>{' '}
                             / {item.po.targetTonnage.toLocaleString('id-ID')} Kg
                           </span>

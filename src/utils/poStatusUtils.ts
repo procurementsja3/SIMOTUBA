@@ -10,6 +10,7 @@ export interface PoOperationalSummary {
   inProgressTxCount: number;
   pendingScheduleCount: number;
   remainingRits: number;
+  hasMatchedTxNetto: boolean;
   actualNettoKg: number;
   remainingKg: number;
   progressPct: number;
@@ -45,13 +46,23 @@ const parseActivityMs = (raw?: string | null): number => {
   return Number.isFinite(ms) ? ms : 0;
 };
 
+const normalizeCompanyKey = (raw?: string | null): string => {
+  const base = normalizeSupplierName(raw).toUpperCase();
+  if (!base) return '';
+  return base
+    .replace(/\b(PT|CV|UD|TBK|PD|FA)\b\.?/gi, ' ')
+    .replace(/[.,/\\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 export function computePoOperationalSummary(
   po: PurchaseOrder,
   schedules: ArrivalSchedule[],
   transactions: CoalTransaction[]
 ): PoOperationalSummary {
   const poNumNorm = (po.poNumber || '').trim().toUpperCase();
-  const poSupNorm = normalizeSupplierName(po.supplierName).toUpperCase();
+  const poSupNorm = normalizeCompanyKey(po.supplierName);
 
   const isSamePoRef = (itemPoId?: string | null, itemPoNumber?: string | null): boolean => {
     if (po.id && itemPoId && itemPoId === po.id) return true;
@@ -61,9 +72,9 @@ export function computePoOperationalSummary(
 
   const poSchedules = schedules.filter((s) => {
     if (s.status === 'CANCELLED') return false;
-    if (s.poId === po.id) return true;
+    if (po.id && s.poId === po.id) return true;
     const sPoNum = (s.poNumber || '').trim().toUpperCase();
-    const sSup = normalizeSupplierName(s.supplierName).toUpperCase();
+    const sSup = normalizeCompanyKey(s.supplierName);
     return Boolean(
       poNumNorm && sPoNum === poNumNorm && (!poSupNorm || !sSup || sSup === poSupNorm)
     );
@@ -71,9 +82,9 @@ export function computePoOperationalSummary(
 
   const poTransactions = transactions.filter((t) => {
     if (t.status === 'REJECTED') return false;
-    if (t.poId === po.id) return true;
+    if (po.id && t.poId === po.id) return true;
     const tPoNum = (t.poNumber || '').trim().toUpperCase();
-    const tSup = normalizeSupplierName(t.supplierName).toUpperCase();
+    const tSup = normalizeCompanyKey(t.supplierName);
     return Boolean(
       poNumNorm && tPoNum === poNumNorm && (!poSupNorm || !tSup || tSup === poSupNorm)
     );
@@ -156,7 +167,7 @@ export function computePoOperationalSummary(
     hasVendorActivityOnOtherPo =
       schedules.some((s) => {
         if (s.status === 'CANCELLED') return false;
-        const sSup = normalizeSupplierName(s.supplierName).toUpperCase();
+        const sSup = normalizeCompanyKey(s.supplierName);
         if (sSup !== poSupNorm) return false;
         if (!s.poId && !(s.poNumber || '').trim()) return false;
         if (isSamePoRef(s.poId, s.poNumber)) return false;
@@ -165,7 +176,7 @@ export function computePoOperationalSummary(
       }) ||
       transactions.some((t) => {
         if (t.status === 'REJECTED') return false;
-        const tSup = normalizeSupplierName(t.supplierName).toUpperCase();
+        const tSup = normalizeCompanyKey(t.supplierName);
         if (tSup !== poSupNorm) return false;
         if (!t.poId && !(t.poNumber || '').trim()) return false;
         if (isSamePoRef(t.poId, t.poNumber)) return false;
@@ -200,6 +211,7 @@ export function computePoOperationalSummary(
     inProgressTxCount,
     pendingScheduleCount,
     remainingRits,
+    hasMatchedTxNetto: matchedNettoCount > 0,
     actualNettoKg,
     remainingKg,
     progressPct,
@@ -233,8 +245,9 @@ export function canAutoClosePo(summary: PoOperationalSummary): boolean {
 }
 
 /**
- * Mengubah status PO dari ACTIVE menjadi CLOSED secara otomatis apabila kuota PO
- * sudah terpenuhi / tidak memiliki sisa kuota dan seluruh jadwal/transaksi sudah selesai.
+ * Mensinkronkan `receivedTonnage` PO terhadap total berat netto timbang aktual
+ * dari transaksi non-REJECTED sekaligus mengubah status PO dari ACTIVE menjadi CLOSED
+ * secara otomatis apabila kuota PO sudah terpenuhi / tidak memiliki sisa kuota.
  */
 export function reconcilePurchaseOrdersAutoClose(
   purchaseOrders: PurchaseOrder[],
@@ -248,13 +261,23 @@ export function reconcilePurchaseOrdersAutoClose(
 
   const changedIds: string[] = [];
   const items = purchaseOrders.map((po) => {
-    if (po.status !== 'ACTIVE') return po;
     const summary = computePoOperationalSummary(po, schedules, transactions);
-    if (!canAutoClosePo(summary)) return po;
+    const syncedReceivedKg = summary.hasMatchedTxNetto
+      ? Math.round(summary.actualNettoKg)
+      : Math.max(0, Math.round(Number(po.receivedTonnage || 0)));
+    const currentReceivedKg = Math.round(Number(po.receivedTonnage || 0));
+    const hasReceivedChange = summary.hasMatchedTxNetto && syncedReceivedKg !== currentReceivedKg;
+    const shouldAutoClose = canAutoClosePo(summary);
+
+    if (!hasReceivedChange && !shouldAutoClose) {
+      return po;
+    }
+
     changedIds.push(po.id);
     return {
       ...po,
-      status: 'CLOSED' as const,
+      receivedTonnage: syncedReceivedKg,
+      ...(shouldAutoClose ? { status: 'CLOSED' as const } : {}),
       updatedAt: nowIso,
     };
   });

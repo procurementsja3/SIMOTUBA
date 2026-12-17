@@ -1106,9 +1106,9 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
               onClick={() => setIsPoDownloadMenuOpen((prev) => !prev)}
               disabled={baseReceivedPoCount === 0}
               aria-expanded={isPoDownloadMenuOpen}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shadow-xs ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors shadow-xs ${
                 baseReceivedPoCount > 0
-                  ? 'bg-white hover:bg-amber-50 text-slate-800 border-slate-300 hover:border-amber-400 cursor-pointer'
+                  ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-600 cursor-pointer'
                   : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
               }`}
               title={
@@ -1117,17 +1117,27 @@ export const TransactionsTable: React.FC<TransactionsTableProps> = ({
                   : 'Belum ada kode PO yang sudah diterima'
               }
             >
-              <FileDown className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <FileDown
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  baseReceivedPoCount > 0 ? 'text-slate-950' : 'text-slate-400'
+                }`}
+              />
               <span>Download Per Kode PO</span>
-              <span className="font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 border border-amber-300">
+              <span
+                className={`font-mono-num text-[10.5px] font-bold px-1.5 py-0.5 rounded border ${
+                  baseReceivedPoCount > 0
+                    ? 'bg-white/90 text-amber-950 border-amber-700/25'
+                    : 'bg-slate-200/70 text-slate-400 border-slate-300'
+                }`}
+              >
                 {selectedReceivedPoGroups.length > 0
                   ? `${selectedReceivedPoGroups.length}/${receivedPoGroups.length}`
                   : receivedPoGroups.length}
               </span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-500 transition-transform ${
-                  isPoDownloadMenuOpen ? 'rotate-180' : ''
-                }`}
+                className={`w-3.5 h-3.5 transition-transform ${
+                  baseReceivedPoCount > 0 ? 'text-slate-900' : 'text-slate-400'
+                } ${isPoDownloadMenuOpen ? 'rotate-180' : ''}`}
               />
             </button>
 
