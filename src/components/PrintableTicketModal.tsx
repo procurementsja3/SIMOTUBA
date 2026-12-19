@@ -216,7 +216,7 @@ export const PrintableTicketModal: React.FC<PrintableTicketModalProps> = ({
                   </p>
                   <p className="text-[10.5px] text-slate-600 font-mono mt-1">
                     No. PO: <strong>{purchaseOrder?.poNumber || transaction.poNumber || '-'}</strong>
-                    {purchaseOrder?.supplierCode ? ` · Kode Supplier: ${purchaseOrder.supplierCode}` : ''}
+                    {purchaseOrder?.supplierCode ? ` · Kode Supplier: ${purchaseOrder.supplierCode.toUpperCase()}` : ''}
                     {purchaseOrder?.contractDate ? ` · Tgl Kontrak: ${purchaseOrder.contractDate}` : ''}
                   </p>
                 </div>

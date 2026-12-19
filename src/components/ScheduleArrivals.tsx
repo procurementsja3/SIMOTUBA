@@ -27,7 +27,9 @@ import {
   ArrowUp,
   FileDown,
   FileText,
-  Eye
+  Eye,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import { PurchaseOrder, ArrivalSchedule, CoalTransaction } from '../types/coal';
 import {
@@ -177,6 +179,8 @@ interface ScheduleArrivalsProps {
   onCheckInToSecurity?: (schedule: ArrivalSchedule) => void;
   onUpdateSchedule?: (schedule: ArrivalSchedule) => void;
   onDeleteSchedule?: (scheduleId: string) => void;
+  onToggleScheduleLock?: (scheduleId: string) => void;
+  onLockAllSchedules?: () => void;
   initialPoId?: string | null;
   onClearInitialPoId?: () => void;
   initialStatusFilter?: string | null;
@@ -191,6 +195,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
   onSaveSchedule,
   onUpdateSchedule,
   onDeleteSchedule,
+  onToggleScheduleLock,
+  onLockAllSchedules,
   initialPoId,
   onClearInitialPoId,
   initialStatusFilter,
@@ -400,6 +406,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     estimatedTruckCount: string | number;
     status: ArrivalSchedule['status'];
     remarks: string;
+    isLocked: boolean;
   }>({
     poId: '',
     etaDateTime: '',
@@ -407,6 +414,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
     estimatedTruckCount: 1,
     status: 'ON_WAY',
     remarks: '',
+    isLocked: true,
   });
 
   const activePos = purchaseOrders.filter(
@@ -2119,6 +2127,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       estimatedTruckCount: sch.estimatedTruckCount || 1,
       status: (sch.status as any) || 'ON_WAY',
       remarks: sch.remarks || '',
+      isLocked: Boolean(sch.isLocked),
     });
   };
 
@@ -2173,7 +2182,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       }
     }
 
-    const resolvedPo = isChangingPo ? selectedTargetPo : matchedCurrentPo;
+    const resolvedPo = isChangingPo ? selectedTargetPo : undefined;
+    const nowIso = new Date().toISOString();
     const updated: ArrivalSchedule = {
       ...editingSchedule,
       poId: resolvedPo ? resolvedPo.id : editingSchedule.poId,
@@ -2183,7 +2193,13 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       estimatedTonnage: nextWeightKg,
       estimatedTruckCount: Number(editScheduleData.estimatedTruckCount) || 1,
       status: editScheduleData.status,
-      remarks: normalizeRitRemarksFormat(editScheduleData.remarks),
+      remarks: editScheduleData.isLocked
+        ? editScheduleData.remarks.trim()
+        : normalizeRitRemarksFormat(editScheduleData.remarks),
+      isLocked: editScheduleData.isLocked,
+      lockedAt: editScheduleData.isLocked
+        ? editingSchedule.lockedAt || nowIso
+        : undefined,
     };
 
     if (onUpdateSchedule) {
@@ -2214,6 +2230,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
+    const nowIso = new Date().toISOString();
     const newSchedule: ArrivalSchedule = {
       id: `SCH-${Date.now()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
       poId: currentPo.id,
@@ -2225,6 +2242,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       originMine: singleFormData.originMine,
       status: 'ON_WAY',
       remarks: normalizeRitRemarksFormat(singleFormData.remarks),
+      isLocked: true,
+      lockedAt: nowIso,
     };
 
     onSaveSchedule(newSchedule);
@@ -2257,6 +2276,7 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       return;
     }
 
+    const nowIso = new Date().toISOString();
     const timestamp = `${Date.now()}`;
     const newSchedules: ArrivalSchedule[] = multiRows.map((row, idx) => ({
       id: `SCH-${timestamp}-${(idx + 1).toString().padStart(2, '0')}`,
@@ -2269,6 +2289,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
       originMine: currentPo.destinationStockpile || 'Pit Hauling',
       status: 'ON_WAY',
       remarks: normalizeRitRemarksFormat(row.remarks) || `PENGIRIMAN BATUBARA RIT KE-${poScheduleCount + idx + 1}`,
+      isLocked: true,
+      lockedAt: nowIso,
     }));
 
     onSaveSchedule(newSchedules);
@@ -3163,13 +3185,22 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="mt-1">
+                    <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                       <span
                         className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-bold ${supplierColor.tableBadge}`}
                       >
                         <span className={`w-2 h-2 rounded-full shrink-0 ${supplierColor.dot}`} />
                         <span>{sch.supplierName}</span>
                       </span>
+                      {sch.isLocked && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 border border-emerald-300 text-emerald-800"
+                          title="Data jadwal terkunci dari perubahan otomatis"
+                        >
+                          <Lock className="w-2.5 h-2.5 shrink-0" />
+                          Terkunci
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] font-mono text-slate-500 mt-0.5">{sch.id}</div>
                   </div>
@@ -3221,6 +3252,25 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
 
                 {isAdmin && (
                   <div className="flex items-center gap-2">
+                    {onToggleScheduleLock && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleScheduleLock(sch.id)}
+                        className={`flex items-center justify-center gap-1 px-3 py-2 font-semibold text-xs rounded-lg border transition-colors shadow-xs cursor-pointer ${
+                          sch.isLocked
+                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                        }`}
+                        title={
+                          sch.isLocked
+                            ? 'Buka kunci jadwal ini'
+                            : 'Kunci jadwal ini agar data tidak berubah otomatis'
+                        }
+                      >
+                        {sch.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                        <span>{sch.isLocked ? 'Terkunci' : 'Kunci'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleOpenEditSchedule(sch)}
@@ -3480,24 +3530,43 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                   </div>
                 </th>
 
-                {/* 9. Aksi / Reset */}
-                <th className="px-1.5 py-2 text-center">
-                  {isAnyColFilterActive ? (
-                    <button
-                      type="button"
-                      onClick={handleResetColFilters}
-                      className="inline-flex items-center justify-center gap-1 w-full px-2 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded shadow-2xs transition-colors cursor-pointer"
-                      title="Reset semua filter kolom"
-                    >
-                      <FilterX className="w-3 h-3" />
-                      <span>Reset ({activeColFilterCount})</span>
-                    </button>
-                  ) : (
-                    <div className="flex items-center justify-center gap-1 text-[10px] text-slate-600 font-medium py-1">
-                      <Search className="w-3 h-3 text-slate-400" />
-                      <span>Filter</span>
-                    </div>
-                  )}
+                {/* 9. Aksi / Filter & Kunci Semua */}
+                <th className="px-1.5 py-2 text-center whitespace-nowrap">
+                  <div className="flex items-center justify-center gap-1">
+                    {isAnyColFilterActive ? (
+                      <button
+                        type="button"
+                        onClick={handleResetColFilters}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+                        title="Reset semua filter kolom"
+                      >
+                        <FilterX className="w-3 h-3 shrink-0" />
+                        <span>Reset ({activeColFilterCount})</span>
+                      </button>
+                    ) : (
+                      <div className="inline-flex items-center justify-center gap-1 text-[10px] text-slate-600 font-medium py-1 px-1 whitespace-nowrap">
+                        <Search className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span>Filter</span>
+                      </div>
+                    )}
+                    {isAdmin &&
+                      onLockAllSchedules &&
+                      (() => {
+                        const unlockedCount = schedules.filter((s) => !s.isLocked).length;
+                        if (unlockedCount === 0) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={onLockAllSchedules}
+                            className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded border border-emerald-400 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-[10px] font-bold normal-case transition-colors shadow-2xs cursor-pointer whitespace-nowrap"
+                            title="Kunci seluruh jadwal yang belum terkunci agar tidak berubah otomatis"
+                          >
+                            <Lock className="w-3 h-3 shrink-0" />
+                            <span>Kunci Semua ({unlockedCount})</span>
+                          </button>
+                        );
+                      })()}
+                  </div>
                 </th>
               </tr>
             </thead>
@@ -3631,12 +3700,25 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         {(() => {
                           const supplierColor = getSupplierColor(sch.supplierName);
                           return (
-                            <div
-                              className={`inline-flex items-start gap-1.5 px-2 py-1 rounded-md border font-bold text-[11px] leading-snug max-w-full ${supplierColor.tableBadge}`}
-                              title={sch.supplierName}
-                            >
-                              <Building2 className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${supplierColor.tableIcon}`} />
-                              <span className="break-words">{sch.supplierName}</span>
+                            <div className="space-y-1">
+                              <div
+                                className={`inline-flex items-start gap-1.5 px-2 py-1 rounded-md border font-bold text-[11px] leading-snug max-w-full ${supplierColor.tableBadge}`}
+                                title={sch.supplierName}
+                              >
+                                <Building2 className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${supplierColor.tableIcon}`} />
+                                <span className="break-words">{sch.supplierName}</span>
+                              </div>
+                              {sch.isLocked && (
+                                <div>
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-emerald-50 border border-emerald-300 text-emerald-800"
+                                    title="Nama supplier, PO, tanggal & berat terkunci dari perubahan otomatis"
+                                  >
+                                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Terkunci</span>
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           );
                         })()}
@@ -3675,6 +3757,28 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                           </button>
                           {isAdmin && (
                             <>
+                              {onToggleScheduleLock && (
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleScheduleLock(sch.id)}
+                                  className={`inline-flex items-center justify-center p-1 border font-semibold text-xs rounded-lg transition-colors cursor-pointer ${
+                                    sch.isLocked
+                                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                                      : 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-300'
+                                  }`}
+                                  title={
+                                    sch.isLocked
+                                      ? 'Jadwal Terkunci — klik untuk membuka kunci'
+                                      : 'Klik untuk mengunci data jadwal dari perubahan otomatis'
+                                  }
+                                >
+                                  {sch.isLocked ? (
+                                    <Lock className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Unlock className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleOpenEditSchedule(sch)}
@@ -4763,6 +4867,11 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         <div className="px-3 py-2 rounded-lg bg-slate-100 border border-slate-300 text-xs text-slate-600 font-medium">
                           Vendor &amp; PO terkunci karena jadwal ini sudah masuk proses check-in / operasional timbangan.
                         </div>
+                      ) : editScheduleData.isLocked ? (
+                        <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 font-medium flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Vendor &amp; PO terkunci. Nonaktifkan centang kunci di bawah jika ingin mengganti vendor/PO.</span>
+                        </div>
                       ) : (
                         <>
                           <select
@@ -4923,6 +5032,26 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
                   />
                 </div>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-emerald-300 bg-emerald-50 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editScheduleData.isLocked}
+                    onChange={(e) =>
+                      setEditScheduleData({ ...editScheduleData, isLocked: e.target.checked })
+                    }
+                    className="mt-0.5 w-4 h-4 accent-emerald-600 rounded cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs text-emerald-950 leading-snug">
+                    <span className="font-bold flex items-center gap-1">
+                      <Lock className="w-3.5 h-3.5 text-emerald-700" />
+                      Kunci data jadwal ini
+                    </span>
+                    <span className="text-emerald-800">
+                      Nama supplier, PO, tanggal ETA, berat, dan keterangan tidak akan diubah oleh normalisasi otomatis, perubahan PO, atau tarikan data lama.
+                    </span>
+                  </span>
+                </label>
               </div>
 
               {/* Footer */}
@@ -5050,8 +5179,8 @@ export const ScheduleArrivals: React.FC<ScheduleArrivalsProps> = ({
                         <Building2 className={`w-3.5 h-3.5 shrink-0 ${supplierColor.tableIcon}`} />
                         <span>{detailSchedule.supplierName}</span>
                         {matchedPo?.supplierCode && (
-                          <span className="font-mono-num text-[10px] opacity-80">
-                            ({matchedPo.supplierCode})
+                          <span className="font-mono-num text-[10px] uppercase opacity-80">
+                            ({matchedPo.supplierCode.toUpperCase()})
                           </span>
                         )}
                       </div>

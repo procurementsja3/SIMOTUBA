@@ -109,6 +109,8 @@ export interface ArrivalSchedule {
     | 'OVERDUE'
     | 'CANCELLED';
   remarks?: string;
+  isLocked?: boolean;
+  lockedAt?: string;
   createdBy?: string;
   allowedUids?: string[];
   createdAt?: string;

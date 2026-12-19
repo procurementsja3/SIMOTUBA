@@ -43,6 +43,7 @@ import {
   ensureBackdateScheduleLinks,
 } from './utils/scheduleSyncUtils';
 import { reconcilePurchaseOrdersAutoClose } from './utils/poStatusUtils';
+import { reconcileBorneoL9837UmCorrection } from './utils/vendorCorrectionUtils';
 import {
   sanitizePurchaseOrdersForRemovedPo,
   sanitizeSchedulesForRemovedPo,
@@ -375,25 +376,52 @@ export default function App() {
       backdateLinked.schedules,
       localTxs
     );
-    const localSchs = localReconciled.items;
+    const localVendorFix = reconcileBorneoL9837UmCorrection(
+      localPos,
+      localReconciled.items,
+      localTxs
+    );
+    const localSchs = localVendorFix.schedules;
+    const localFinalTxs = localVendorFix.transactions;
+    const localTxUpserts = Array.from(
+      new Set([
+        ...backdateLinked.updatedTransactionIds,
+        ...localVendorFix.changedTransactionIds,
+      ])
+    );
+    if (localVendorFix.changedTransactionIds.length > 0) {
+      storageService.saveTransactions(localFinalTxs);
+      storageService.markLocalUpserts('transaction', localTxUpserts);
+    }
     const localSchUpserts = Array.from(
-      new Set([...backdateLinked.addedScheduleIds, ...localReconciled.changedIds])
+      new Set([
+        ...backdateLinked.addedScheduleIds,
+        ...localReconciled.changedIds,
+        ...localVendorFix.changedScheduleIds,
+      ])
     );
     if (localSchUpserts.length > 0) {
       storageService.saveSchedules(localSchs);
       storageService.markLocalUpserts('schedule', localSchUpserts);
     }
 
-    const localPoAutoClose = reconcilePurchaseOrdersAutoClose(localPos, localSchs, localTxs);
+    const localPoAutoClose = reconcilePurchaseOrdersAutoClose(
+      localVendorFix.purchaseOrders,
+      localSchs,
+      localFinalTxs
+    );
     const nextLocalPos = localPoAutoClose.items;
-    if (localPoAutoClose.changedIds.length > 0) {
+    const localPoUpserts = Array.from(
+      new Set([...localVendorFix.changedPoIds, ...localPoAutoClose.changedIds])
+    );
+    if (localPoUpserts.length > 0) {
       storageService.savePurchaseOrders(nextLocalPos);
-      storageService.markLocalUpserts('po', localPoAutoClose.changedIds);
+      storageService.markLocalUpserts('po', localPoUpserts);
     }
 
     setPurchaseOrders(nextLocalPos);
     setSchedules(localSchs);
-    setTransactions(localTxs);
+    setTransactions(localFinalTxs);
     setCoalOutgoing(storageService.getCoalOutgoing());
     setSheetConfig(storageService.getSheetConfig());
     setAuditLogs(storageService.getAuditLogs());
@@ -500,11 +528,17 @@ export default function App() {
         backdateLinked.schedules,
         nextTxsMerged
       );
-      const nextSchsMerged = sortSchedules(schReconciled.items);
-      const poAutoClose = reconcilePurchaseOrdersAutoClose(
+      const cloudVendorFix = reconcileBorneoL9837UmCorrection(
         sortPos(poMerge.merged),
-        nextSchsMerged,
+        sortSchedules(schReconciled.items),
         nextTxsMerged
+      );
+      const nextTxsFinal = sortTransactions(cloudVendorFix.transactions);
+      const nextSchsMerged = sortSchedules(cloudVendorFix.schedules);
+      const poAutoClose = reconcilePurchaseOrdersAutoClose(
+        cloudVendorFix.purchaseOrders,
+        nextSchsMerged,
+        nextTxsFinal
       );
       const nextPosMerged = sortPos(poAutoClose.items);
 
@@ -512,8 +546,8 @@ export default function App() {
       storageService.savePurchaseOrders(nextPosMerged);
       setSchedules(nextSchsMerged);
       storageService.saveSchedules(nextSchsMerged);
-      setTransactions(nextTxsMerged);
-      storageService.saveTransactions(nextTxsMerged);
+      setTransactions(nextTxsFinal);
+      storageService.saveTransactions(nextTxsFinal);
 
       if (cloud.coalOutgoing !== null) {
         const outMerge = storageService.mergeCloudCollection(
@@ -557,7 +591,11 @@ export default function App() {
       }
 
       const allPoUpsertIds = Array.from(
-        new Set([...cloudPoChangedIds, ...poAutoClose.changedIds])
+        new Set([
+          ...cloudPoChangedIds,
+          ...cloudVendorFix.changedPoIds,
+          ...poAutoClose.changedIds,
+        ])
       );
       if (allPoUpsertIds.length > 0) {
         storageService.markLocalUpserts('po', allPoUpsertIds);
@@ -567,13 +605,18 @@ export default function App() {
           ...cloudSchChangedIds,
           ...backdateLinked.addedScheduleIds,
           ...schReconciled.changedIds,
+          ...cloudVendorFix.changedScheduleIds,
         ])
       );
       if (allSchUpsertIds.length > 0) {
         storageService.markLocalUpserts('schedule', allSchUpsertIds);
       }
       const allTxUpsertIds = Array.from(
-        new Set([...cloudTxNorm.changedIds, ...backdateLinked.updatedTransactionIds])
+        new Set([
+          ...cloudTxNorm.changedIds,
+          ...backdateLinked.updatedTransactionIds,
+          ...cloudVendorFix.changedTransactionIds,
+        ])
       );
       if (allTxUpsertIds.length > 0) {
         storageService.markLocalUpserts('transaction', allTxUpsertIds);
@@ -623,19 +666,43 @@ export default function App() {
             const supplierNorm = normalizePurchaseOrdersSupplier(cleaned.items);
             const garNorm = revisePoGarCalorieTargets(supplierNorm.items);
             const { merged } = storageService.mergeCloudCollection('po', garNorm.items, latestLocal);
-            const poAutoClose = reconcilePurchaseOrdersAutoClose(merged, latestSchs, latestTxs);
+            const vendorFix = reconcileBorneoL9837UmCorrection(merged, latestSchs, latestTxs);
+            const poAutoClose = reconcilePurchaseOrdersAutoClose(
+              vendorFix.purchaseOrders,
+              vendorFix.schedules,
+              vendorFix.transactions
+            );
             const changedIds = Array.from(
               new Set([
                 ...supplierNorm.changedIds,
                 ...garNorm.changedIds,
+                ...vendorFix.changedPoIds,
                 ...poAutoClose.changedIds,
               ])
             );
             const sorted = sortPos(poAutoClose.items);
             setPurchaseOrders(sorted);
             storageService.savePurchaseOrders(sorted);
+            if (vendorFix.changedScheduleIds.length > 0) {
+              const sortedSchs = sortSchedules(vendorFix.schedules);
+              setSchedules(sortedSchs);
+              storageService.saveSchedules(sortedSchs);
+              storageService.markLocalUpserts('schedule', vendorFix.changedScheduleIds);
+            }
+            if (vendorFix.changedTransactionIds.length > 0) {
+              const sortedTxs = sortTransactions(vendorFix.transactions);
+              setTransactions(sortedTxs);
+              storageService.saveTransactions(sortedTxs);
+              storageService.markLocalUpserts('transaction', vendorFix.changedTransactionIds);
+            }
             if (changedIds.length > 0) {
               storageService.markLocalUpserts('po', changedIds);
+            }
+            if (
+              changedIds.length > 0 ||
+              vendorFix.changedScheduleIds.length > 0 ||
+              vendorFix.changedTransactionIds.length > 0
+            ) {
               void flushPendingCloudSync();
             }
           },
@@ -653,27 +720,50 @@ export default function App() {
               latestLocal
             );
             const reconciled = reconcileSchedulesWithTransactions(merged, latestTxs);
+            const vendorFix = reconcileBorneoL9837UmCorrection(
+              latestPos,
+              reconciled.items,
+              latestTxs
+            );
             const changedIds = Array.from(
               new Set([
                 ...supplierNorm.changedIds,
                 ...weightNorm.changedIds,
                 ...reconciled.changedIds,
+                ...vendorFix.changedScheduleIds,
               ])
             );
-            const sorted = sortSchedules(reconciled.items);
+            const sorted = sortSchedules(vendorFix.schedules);
             setSchedules(sorted);
             storageService.saveSchedules(sorted);
-            const poAutoClose = reconcilePurchaseOrdersAutoClose(latestPos, sorted, latestTxs);
-            if (poAutoClose.changedIds.length > 0) {
+            if (vendorFix.changedTransactionIds.length > 0) {
+              const sortedTxs = sortTransactions(vendorFix.transactions);
+              setTransactions(sortedTxs);
+              storageService.saveTransactions(sortedTxs);
+              storageService.markLocalUpserts('transaction', vendorFix.changedTransactionIds);
+            }
+            const poAutoClose = reconcilePurchaseOrdersAutoClose(
+              vendorFix.purchaseOrders,
+              sorted,
+              vendorFix.transactions
+            );
+            const poChangedIds = Array.from(
+              new Set([...vendorFix.changedPoIds, ...poAutoClose.changedIds])
+            );
+            if (poChangedIds.length > 0) {
               const sortedPos = sortPos(poAutoClose.items);
               setPurchaseOrders(sortedPos);
               storageService.savePurchaseOrders(sortedPos);
-              storageService.markLocalUpserts('po', poAutoClose.changedIds);
+              storageService.markLocalUpserts('po', poChangedIds);
             }
             if (changedIds.length > 0) {
               storageService.markLocalUpserts('schedule', changedIds);
             }
-            if (changedIds.length > 0 || poAutoClose.changedIds.length > 0) {
+            if (
+              changedIds.length > 0 ||
+              vendorFix.changedTransactionIds.length > 0 ||
+              poChangedIds.length > 0
+            ) {
               void flushPendingCloudSync();
             }
           },
@@ -698,27 +788,53 @@ export default function App() {
               storageService.markLocalUpserts('transaction', backdateLinked.updatedTransactionIds);
             }
             const reconciled = reconcileSchedulesWithTransactions(backdateLinked.schedules, sorted);
+            const vendorFix = reconcileBorneoL9837UmCorrection(
+              latestPos,
+              reconciled.items,
+              sorted
+            );
+            const finalTxsForPo =
+              vendorFix.changedTransactionIds.length > 0
+                ? sortTransactions(vendorFix.transactions)
+                : sorted;
+            if (vendorFix.changedTransactionIds.length > 0) {
+              setTransactions(finalTxsForPo);
+              storageService.saveTransactions(finalTxsForPo);
+              storageService.markLocalUpserts('transaction', vendorFix.changedTransactionIds);
+            }
             const schUpserts = Array.from(
-              new Set([...backdateLinked.addedScheduleIds, ...reconciled.changedIds])
+              new Set([
+                ...backdateLinked.addedScheduleIds,
+                ...reconciled.changedIds,
+                ...vendorFix.changedScheduleIds,
+              ])
             );
             const finalSchsForPo =
-              schUpserts.length > 0 ? sortSchedules(reconciled.items) : latestSchs;
+              schUpserts.length > 0 ? sortSchedules(vendorFix.schedules) : latestSchs;
             if (schUpserts.length > 0) {
               setSchedules(finalSchsForPo);
               storageService.saveSchedules(finalSchsForPo);
               storageService.markLocalUpserts('schedule', schUpserts);
             }
-            const poAutoClose = reconcilePurchaseOrdersAutoClose(latestPos, finalSchsForPo, sorted);
-            if (poAutoClose.changedIds.length > 0) {
+            const poAutoClose = reconcilePurchaseOrdersAutoClose(
+              vendorFix.purchaseOrders,
+              finalSchsForPo,
+              finalTxsForPo
+            );
+            const poChangedIds = Array.from(
+              new Set([...vendorFix.changedPoIds, ...poAutoClose.changedIds])
+            );
+            if (poChangedIds.length > 0) {
               const sortedPos = sortPos(poAutoClose.items);
               setPurchaseOrders(sortedPos);
               storageService.savePurchaseOrders(sortedPos);
-              storageService.markLocalUpserts('po', poAutoClose.changedIds);
+              storageService.markLocalUpserts('po', poChangedIds);
             }
             if (
               schUpserts.length > 0 ||
               backdateLinked.updatedTransactionIds.length > 0 ||
-              poAutoClose.changedIds.length > 0
+              vendorFix.changedTransactionIds.length > 0 ||
+              poChangedIds.length > 0
             ) {
               void flushPendingCloudSync();
             }
@@ -940,9 +1056,18 @@ export default function App() {
     db: Awaited<ReturnType<typeof sheetsApiService.loadDatabaseFromSheet>>,
     nextCfg: GoogleSheetConfig
   ) => {
+    // Pertahankan jadwal lokal yang sudah dikunci agar tidak tertimpa tarikan Google Sheets
+    const localLockedById = new Map(
+      storageService
+        .getSchedules()
+        .filter((s) => s.isLocked)
+        .map((s) => [s.id, s])
+    );
+    const mergedSheetSchedules = db.schedules.map((sch) => localLockedById.get(sch.id) || sch);
+
     // Simpan terlebih dahulu ke storageService agar normalisasi supplier/schedule/PO seragam
     storageService.savePurchaseOrders(db.purchaseOrders);
-    storageService.saveSchedules(db.schedules);
+    storageService.saveSchedules(mergedSheetSchedules);
     storageService.saveTransactions(db.transactions);
     storageService.saveCoalOutgoing(db.coalOutgoing);
     if (db.auditLogs.length > 0) {
@@ -1716,8 +1841,11 @@ export default function App() {
   const handleUpdatePo = async (updatedPo: PurchaseOrder) => {
     if (!requireRole('ADMIN')) return;
 
+    const lockedSkippedCount = schedules.filter(
+      (s) => s.poId === updatedPo.id && s.isLocked
+    ).length;
     const affectedSchedules = schedules
-      .filter((s) => s.poId === updatedPo.id)
+      .filter((s) => s.poId === updatedPo.id && !s.isLocked)
       .map((s) => ({
         ...s,
         poNumber: updatedPo.poNumber,
@@ -1814,7 +1942,11 @@ export default function App() {
       }
     );
 
-    showToast(`Purchase Order ${updatedPo.poNumber} berhasil diperbarui & disimpan!`);
+    showToast(
+      lockedSkippedCount > 0
+        ? `PO ${updatedPo.poNumber} diperbarui! (${lockedSkippedCount} jadwal terkunci tetap dipertahankan & tidak diubah otomatis.)`
+        : `Purchase Order ${updatedPo.poNumber} berhasil diperbarui & disimpan!`
+    );
 
     promptSheetMutation({
       title: `Perbarui PO ${updatedPo.poNumber} di Google Sheets?`,
@@ -1896,11 +2028,16 @@ export default function App() {
     if (!requireRole('ADMIN')) return;
 
     const nowIso = new Date().toISOString();
-    const toAdd = (Array.isArray(newSchedule) ? newSchedule : [newSchedule]).map((s) => ({
-      ...s,
-      createdAt: s.createdAt || nowIso,
-      updatedAt: nowIso,
-    }));
+    const toAdd = (Array.isArray(newSchedule) ? newSchedule : [newSchedule]).map((s) => {
+      const shouldLock = s.isLocked ?? true;
+      return {
+        ...s,
+        isLocked: shouldLock,
+        lockedAt: shouldLock ? s.lockedAt || nowIso : undefined,
+        createdAt: s.createdAt || nowIso,
+        updatedAt: nowIso,
+      };
+    });
     const updated = [...toAdd, ...schedules];
     const schIds = toAdd.map((s) => s.id);
     const auditEntry = buildAuditEntry(
@@ -1944,13 +2081,20 @@ export default function App() {
     if (!requireRole('ADMIN')) return;
 
     const nowIso = new Date().toISOString();
-    const stampedSch: ArrivalSchedule = { ...updatedSch, updatedAt: nowIso };
+    const prevSch = schedules.find((s) => s.id === updatedSch.id);
+    const nextLocked = updatedSch.isLocked ?? prevSch?.isLocked ?? false;
+    const stampedSch: ArrivalSchedule = {
+      ...updatedSch,
+      isLocked: nextLocked,
+      lockedAt: nextLocked ? updatedSch.lockedAt || prevSch?.lockedAt || nowIso : undefined,
+      updatedAt: nowIso,
+    };
     const updatedSchedules = schedules.map((s) => (s.id === stampedSch.id ? stampedSch : s));
     const auditEntry = buildAuditEntry(
       'UPDATE_SCHEDULE',
       'SCHEDULE',
       stampedSch.id,
-      `Revisi jadwal ${stampedSch.id} (PO ${stampedSch.poNumber} · ${stampedSch.supplierName}) · Status: ${stampedSch.status}`
+      `Revisi jadwal ${stampedSch.id} (PO ${stampedSch.poNumber} · ${stampedSch.supplierName}) · Status: ${stampedSch.status}${nextLocked ? ' · [Terkunci]' : ''}`
     );
 
     storageService.markLocalUpserts('schedule', [stampedSch.id]);
@@ -1975,6 +2119,90 @@ export default function App() {
       nextTxs: transactions,
       nextLogs,
     });
+  };
+
+  // Toggle Lock / Unlock single schedule
+  const handleToggleScheduleLock = (schId: string) => {
+    if (!requireRole('ADMIN')) return;
+    const target = schedules.find((s) => s.id === schId);
+    if (!target) return;
+
+    const nowIso = new Date().toISOString();
+    const nextLocked = !target.isLocked;
+    const updatedSch: ArrivalSchedule = {
+      ...target,
+      isLocked: nextLocked,
+      lockedAt: nextLocked ? nowIso : undefined,
+      updatedAt: nowIso,
+    };
+    const updatedSchedules = schedules.map((s) => (s.id === schId ? updatedSch : s));
+    const auditEntry = buildAuditEntry(
+      'UPDATE_SCHEDULE',
+      'SCHEDULE',
+      schId,
+      `${nextLocked ? 'Kunci' : 'Buka kunci'} jadwal ${schId} (${target.supplierName} · PO ${target.poNumber})`
+    );
+
+    storageService.markLocalUpserts('schedule', [schId]);
+    setSchedules(updatedSchedules);
+    storageService.saveSchedules(updatedSchedules);
+    appendLocalAuditLog(auditEntry);
+
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.saveSchedules([updatedSch]),
+      `${nextLocked ? 'Kunci' : 'Buka Kunci'} Jadwal ${schId}`,
+      () => storageService.markCloudUpsertsAcked('schedule', [schId])
+    );
+
+    showToast(
+      nextLocked
+        ? `Jadwal ${target.supplierName} (PO ${target.poNumber}) dikunci. Data terlindung dari perubahan otomatis.`
+        : `Kunci jadwal ${target.supplierName} (PO ${target.poNumber}) dibuka.`
+    );
+  };
+
+  // Lock all unlocked schedules in one click
+  const handleLockAllSchedules = () => {
+    if (!requireRole('ADMIN')) return;
+    const nowIso = new Date().toISOString();
+    const toLock: ArrivalSchedule[] = [];
+    const updatedSchedules = schedules.map((s) => {
+      if (s.isLocked) return s;
+      const lockedItem: ArrivalSchedule = {
+        ...s,
+        isLocked: true,
+        lockedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      toLock.push(lockedItem);
+      return lockedItem;
+    });
+
+    if (toLock.length === 0) {
+      showToast('Seluruh jadwal pengiriman sudah dalam kondisi terkunci.');
+      return;
+    }
+
+    const lockedIds = toLock.map((s) => s.id);
+    const auditEntry = buildAuditEntry(
+      'UPDATE_SCHEDULE',
+      'SCHEDULE',
+      'BATCH_LOCK',
+      `Kunci massal ${toLock.length} jadwal pengiriman batubara`
+    );
+
+    storageService.markLocalUpserts('schedule', lockedIds);
+    setSchedules(updatedSchedules);
+    storageService.saveSchedules(updatedSchedules);
+    appendLocalAuditLog(auditEntry);
+
+    void persistToSimotubaFirebase(
+      () => simotubaFirestoreService.saveSchedules(toLock),
+      `Kunci ${toLock.length} Jadwal`,
+      () => storageService.markCloudUpsertsAcked('schedule', lockedIds)
+    );
+
+    showToast(`${toLock.length} jadwal pengiriman berhasil dikunci agar data tetap stabil.`);
   };
 
   // Schedule Delete Handler
@@ -2164,7 +2392,7 @@ export default function App() {
       if (s.id === targetTx.scheduleId && s.status !== 'CANCELLED') {
         const statusNeedsUpdate = s.status !== nextStatus;
         const currentEtaKey = (s.etaDateTime || '').slice(0, 10);
-        const etaNeedsUpdate = Boolean(validTxDate && currentEtaKey !== validTxDate);
+        const etaNeedsUpdate = Boolean(!s.isLocked && validTxDate && currentEtaKey !== validTxDate);
         if (statusNeedsUpdate || etaNeedsUpdate) {
           changed = true;
           return {
@@ -3434,6 +3662,8 @@ export default function App() {
               onCheckInToSecurity={handleScheduleCheckInDirect}
               onUpdateSchedule={handleUpdateSchedule}
               onDeleteSchedule={handleDeleteSchedule}
+              onToggleScheduleLock={handleToggleScheduleLock}
+              onLockAllSchedules={handleLockAllSchedules}
               initialPoId={selectedPoForSchedule}
               onClearInitialPoId={() => setSelectedPoForSchedule(null)}
               initialStatusFilter={selectedScheduleStatusFilter}

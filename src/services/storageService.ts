@@ -486,8 +486,34 @@ export const storageService = {
         continue;
       }
 
-      // No pending local edit: always accept authoritative cloud state from other PCs
-      // (prevents client clock skew between PCs from rejecting incoming cloud updates)
+      // Compare valid explicit updatedAt timestamps (guarded against client clock skew > 5 min)
+      const localUpdatedMs = localItem.updatedAt ? Date.parse(localItem.updatedAt) : NaN;
+      const cloudUpdatedMs = cloudItem.updatedAt ? Date.parse(cloudItem.updatedAt) : NaN;
+      const maxValidFutureMs = Date.now() + 5 * 60 * 1000;
+      const hasComparableTimestamps =
+        Number.isFinite(localUpdatedMs) &&
+        Number.isFinite(cloudUpdatedMs) &&
+        localUpdatedMs <= maxValidFutureMs;
+
+      if (kind === 'schedule') {
+        const localLocked = Boolean((localItem as { isLocked?: boolean }).isLocked);
+        const cloudLocked = Boolean((cloudItem as { isLocked?: boolean }).isLocked);
+        if (localLocked && !cloudLocked) {
+          if (!hasComparableTimestamps || localUpdatedMs >= cloudUpdatedMs) {
+            merged.push(localItem);
+            idsToPush.add(localItem.id);
+            continue;
+          }
+        }
+      }
+
+      if (hasComparableTimestamps && localUpdatedMs > cloudUpdatedMs) {
+        merged.push(localItem);
+        idsToPush.add(localItem.id);
+        continue;
+      }
+
+      // No newer local edit: accept authoritative cloud state from other PCs
       merged.push(cloudItem);
     }
 

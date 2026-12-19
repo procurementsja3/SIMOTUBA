@@ -135,8 +135,14 @@ export function computePoOperationalSummary(
   const rawRemainingKg = targetQtyKg - actualNettoKg;
 
   const totalScheduledRits = poSchedules.length;
-  const completedRits = completedScheduleIds.size + unlinkedCompletedTxCount;
   const pendingScheduleCount = poSchedules.filter((s) => !completedScheduleIds.has(s.id)).length;
+  // Cegah penghitungan ganda ketika seluruh jadwal sudah berstatus COMPLETED
+  // namun ada transaksi selesai dengan scheduleId kosong/lama/tidak tertaut ke jadwal aktif
+  const effectiveUnlinkedCompletedCount =
+    totalScheduledRits > 0
+      ? Math.min(pendingScheduleCount, unlinkedCompletedTxCount)
+      : unlinkedCompletedTxCount;
+  const completedRits = completedScheduleIds.size + effectiveUnlinkedCompletedCount;
   const remainingRits = Math.max(0, totalScheduledRits - completedRits);
   const remainingKg = Math.max(0, rawRemainingKg);
   const progressPct = targetQtyKg > 0 ? (actualNettoKg / targetQtyKg) * 100 : 0;

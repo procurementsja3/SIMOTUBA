@@ -15,6 +15,7 @@ export function normalizeSchedulesWeightTo33k(schedules: ArrivalSchedule[]): {
   const now = new Date().toISOString();
 
   const items = schedules.map((sch) => {
+    if (sch.isLocked) return sch;
     const trucks = Math.max(1, Math.round(Number(sch.estimatedTruckCount || 1)));
     const rawKg = Math.round(Number(sch.estimatedTonnage || 0));
     if (rawKg === LEGACY_SCHEDULE_WEIGHT_KG * trucks) {

@@ -591,7 +591,7 @@ export const simotubaFirestoreService = {
         id: sch.id,
         data: cleanForFirestore({
           ...sch,
-          supplierName: normalizeSupplierName(sch.supplierName),
+          supplierName: sch.isLocked ? sch.supplierName : normalizeSupplierName(sch.supplierName),
           updatedAt: now,
         }) as unknown as Record<string, unknown>,
       })),
@@ -637,7 +637,7 @@ export const simotubaFirestoreService = {
         id: sch.id,
         data: cleanForFirestore({
           ...sch,
-          supplierName: normalizeSupplierName(sch.supplierName),
+          supplierName: sch.isLocked ? sch.supplierName : normalizeSupplierName(sch.supplierName),
           createdAt: sch.createdAt || now,
           updatedAt: sch.updatedAt || now,
         }) as unknown as Record<string, unknown>,
@@ -717,7 +717,7 @@ export const simotubaFirestoreService = {
         id: sch.id,
         data: cleanForFirestore({
           ...sch,
-          supplierName: normalizeSupplierName(sch.supplierName),
+          supplierName: sch.isLocked ? sch.supplierName : normalizeSupplierName(sch.supplierName),
           createdAt: sch.createdAt || now,
           updatedAt: sch.updatedAt || now,
         }) as unknown as Record<string, unknown>,
@@ -797,7 +797,9 @@ export const simotubaFirestoreService = {
         id: params.schedule.id,
         data: cleanForFirestore({
           ...params.schedule,
-          supplierName: normalizeSupplierName(params.schedule.supplierName),
+          supplierName: params.schedule.isLocked
+            ? params.schedule.supplierName
+            : normalizeSupplierName(params.schedule.supplierName),
           createdAt: params.schedule.createdAt || now,
           updatedAt: params.schedule.updatedAt || now,
         }) as unknown as Record<string, unknown>,
@@ -860,7 +862,9 @@ export const simotubaFirestoreService = {
         id: params.schedule.id,
         data: cleanForFirestore({
           ...params.schedule,
-          supplierName: normalizeSupplierName(params.schedule.supplierName),
+          supplierName: params.schedule.isLocked
+            ? params.schedule.supplierName
+            : normalizeSupplierName(params.schedule.supplierName),
           updatedAt: now,
         }) as unknown as Record<string, unknown>,
       });
@@ -906,7 +910,7 @@ export const simotubaFirestoreService = {
         id: sch.id,
         data: cleanForFirestore({
           ...sch,
-          supplierName: normalizeSupplierName(sch.supplierName),
+          supplierName: sch.isLocked ? sch.supplierName : normalizeSupplierName(sch.supplierName),
           createdAt: sch.createdAt || now,
           updatedAt: now,
         }) as unknown as Record<string, unknown>,

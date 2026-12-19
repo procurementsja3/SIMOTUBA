@@ -186,7 +186,7 @@ export function exportBeritaAcaraPdf({
   doc.setTextColor(203, 213, 225);
   doc.text('DIVISI LOGISTIK, JEMBATAN TIMBANG & PENGENDALIAN OPERASIONAL BATUBARA', marginX, 18.8);
   doc.text(
-    `Supplier: ${supplierName}${purchaseOrder?.supplierCode ? ` (${purchaseOrder.supplierCode})` : ''}`,
+    `Supplier: ${supplierName}${purchaseOrder?.supplierCode ? ` (${purchaseOrder.supplierCode.toUpperCase()})` : ''}`,
     marginX,
     24.0
   );

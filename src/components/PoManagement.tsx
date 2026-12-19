@@ -434,7 +434,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       id: `PO-${Date.now()}-${idx}-${Math.floor(100 + Math.random() * 900)}`,
       poNumber: item.poNumber.trim(),
       supplierName: normalizeSupplierName(item.supplierName),
-      supplierCode: item.supplierCode.trim() || normalizeSupplierName(item.supplierName).substring(0, 3).toUpperCase(),
+      supplierCode: (item.supplierCode.trim() || normalizeSupplierName(item.supplierName).substring(0, 3)).toUpperCase(),
       contractDate: item.contractDate,
       targetTonnage: Number(item.targetTonnage),
       receivedTonnage: 0,
@@ -465,7 +465,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
     setEditFormData({
       poNumber: po.poNumber,
       supplierName: po.supplierName,
-      supplierCode: po.supplierCode || '',
+      supplierCode: (po.supplierCode || '').toUpperCase(),
       contractDate: po.contractDate || new Date().toISOString().split('T')[0],
       targetTonnage: po.targetTonnage,
       tolerancePercentage: po.tolerancePercentage ?? 5,
@@ -508,7 +508,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
       ...editingPo,
       poNumber: editFormData.poNumber.trim(),
       supplierName: normalizeSupplierName(editFormData.supplierName),
-      supplierCode: editFormData.supplierCode.trim() || normalizeSupplierName(editFormData.supplierName).substring(0, 3).toUpperCase(),
+      supplierCode: (editFormData.supplierCode.trim() || normalizeSupplierName(editFormData.supplierName).substring(0, 3)).toUpperCase(),
       contractDate: editFormData.contractDate,
       targetTonnage: Number(editFormData.targetTonnage),
       tolerancePercentage: Number(editFormData.tolerancePercentage) || 5,
@@ -1242,8 +1242,8 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                       <td className="px-3 py-2.5 font-sans max-w-[200px]">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-slate-900 text-xs leading-snug">{po.supplierName}</span>
-                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-slate-100 text-slate-700 font-mono-num border border-slate-300 shrink-0">
-                            {po.supplierCode}
+                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-slate-100 text-slate-700 font-mono-num uppercase border border-slate-300 shrink-0">
+                            {(po.supplierCode || '').toUpperCase()}
                           </span>
                         </div>
                       </td>
@@ -1833,7 +1833,7 @@ export const PoManagement: React.FC<PoManagementProps> = ({
                           type="text"
                           placeholder="Contoh: BAP"
                           value={item.supplierCode}
-                          onChange={(e) => handleItemChange(item.id, 'supplierCode', e.target.value)}
+                          onChange={(e) => handleItemChange(item.id, 'supplierCode', e.target.value.toUpperCase())}
                           className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500 uppercase font-mono-num"
                         />
                       </div>

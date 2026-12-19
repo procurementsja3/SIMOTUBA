@@ -42,11 +42,16 @@ export function normalizePurchaseOrdersSupplier(pos: PurchaseOrder[]): {
   const now = new Date().toISOString();
   const items = pos.map((po) => {
     const normalized = normalizeSupplierName(po.supplierName);
-    if (normalized && normalized !== po.supplierName) {
+    const rawCode = (po.supplierCode || '').trim();
+    const normalizedCode = rawCode ? rawCode.toUpperCase() : po.supplierCode;
+    const nameChanged = Boolean(normalized && normalized !== po.supplierName);
+    const codeChanged = Boolean(rawCode && normalizedCode !== po.supplierCode);
+    if (nameChanged || codeChanged) {
       changedIds.push(po.id);
       return {
         ...po,
-        supplierName: normalized,
+        ...(nameChanged ? { supplierName: normalized } : {}),
+        ...(codeChanged ? { supplierCode: normalizedCode } : {}),
         updatedAt: now,
       };
     }
@@ -62,6 +67,7 @@ export function normalizeSchedulesSupplier(schedules: ArrivalSchedule[]): {
   const changedIds: string[] = [];
   const now = new Date().toISOString();
   const items = schedules.map((sch) => {
+    if (sch.isLocked) return sch;
     const normalized = normalizeSupplierName(sch.supplierName);
     if (normalized && normalized !== sch.supplierName) {
       changedIds.push(sch.id);

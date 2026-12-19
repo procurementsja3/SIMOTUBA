@@ -698,6 +698,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       (sum, i) => sum + (i.remainingKg >= MIN_OUTSTANDING_PO_KG ? i.remainingKg : 0),
       0
     );
+    const totalEstimatedRits = poOutstandingToleranceList.reduce(
+      (sum, i) =>
+        sum +
+        (i.remainingKg >= MIN_OUTSTANDING_PO_KG
+          ? Math.floor(i.remainingKg / MIN_OUTSTANDING_PO_KG)
+          : 0),
+      0
+    );
     const excludedSmallRemainingCount = poOutstandingToleranceList.filter(
       (i) => i.remainingKg > 0 && i.remainingKg < MIN_OUTSTANDING_PO_KG
     ).length;
@@ -709,6 +717,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       totalTargetKg,
       totalActualNettoKg,
       totalOutstandingKg,
+      totalEstimatedRits,
       excludedSmallRemainingCount,
       under5Count,
       within5Count,
@@ -2436,7 +2445,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   </span>
                   <span aria-hidden="true" className="text-[#b8875b]">·</span>
                   <span className="font-extrabold text-sky-900">
-                    Est. {Math.ceil(poToleranceStats.totalOutstandingKg / 33000).toLocaleString('id-ID')} Rit
+                    Est. {poToleranceStats.totalEstimatedRits.toLocaleString('id-ID')} Rit
                   </span>
                   <span className="text-[10px] text-[#7d4e29]">(@33.000 Kg)</span>
                 </div>
@@ -2764,11 +2773,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                                 {remainingKg >= MIN_OUTSTANDING_PO_KG ? (
                                   <div
                                     className="mt-1.5 pt-1 border-t border-amber-200/70 text-[10.5px] font-extrabold text-sky-900"
-                                    title={`Estimasi sisa rit = ${remainingKg.toLocaleString('id-ID')} Kg ÷ 33.000 Kg/Rit = ${(remainingKg / 33000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Rit`}
+                                    title={`Estimasi sisa rit = ${remainingKg.toLocaleString('id-ID')} Kg ÷ 33.000 Kg/Rit = ${(remainingKg / MIN_OUTSTANDING_PO_KG).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Rit (dibulatkan ke bawah sesuai kuota penuh @33.000 Kg/Rit)`}
                                   >
-                                    <span>Est. {Math.ceil(remainingKg / 33000)} Rit</span>{' '}
+                                    <span>Est. {Math.floor(remainingKg / MIN_OUTSTANDING_PO_KG)} Rit</span>{' '}
                                     <span className="font-semibold text-sky-700">
-                                      ({(remainingKg / 33000).toLocaleString('id-ID', {
+                                      ({(remainingKg / MIN_OUTSTANDING_PO_KG).toLocaleString('id-ID', {
                                         minimumFractionDigits: 2,
                                         maximumFractionDigits: 2,
                                       })}{' '}

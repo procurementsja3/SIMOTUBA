@@ -166,10 +166,11 @@ export function reconcileSchedulesWithTransactions(
   const nowIso = new Date().toISOString();
 
   const items = schedules.map((sch) => {
+    const isLocked = Boolean(sch.isLocked);
     let nextStatus = sch.status;
     let nextEta = sch.etaDateTime;
-    let nextRemarks = normalizeRitRemarksFormat(sch.remarks);
-    let dirty = nextRemarks !== (sch.remarks || '');
+    let nextRemarks = isLocked ? (sch.remarks || '') : normalizeRitRemarksFormat(sch.remarks);
+    let dirty = !isLocked && nextRemarks !== (sch.remarks || '');
 
     const linkedTx = txByScheduleId.get(sch.id);
     if (linkedTx && sch.status !== 'CANCELLED') {
@@ -179,25 +180,27 @@ export function reconcileSchedulesWithTransactions(
         dirty = true;
       }
 
-      const txDateKey =
-        extractValidDateKey(linkedTx.scheduledDeliveryDate) ||
-        extractValidDateKey(linkedTx.suratJalanDate);
-      const schEtaKey = extractValidDateKey(sch.etaDateTime);
-      if (txDateKey && schEtaKey !== txDateKey) {
-        nextEta = txDateKey;
-        dirty = true;
-      }
+      if (!isLocked) {
+        const txDateKey =
+          extractValidDateKey(linkedTx.scheduledDeliveryDate) ||
+          extractValidDateKey(linkedTx.suratJalanDate);
+        const schEtaKey = extractValidDateKey(sch.etaDateTime);
+        if (txDateKey && schEtaKey !== txDateKey) {
+          nextEta = txDateKey;
+          dirty = true;
+        }
 
-      const txRitNum = extractRitNumberFromText(linkedTx.ritCategory || linkedTx.ritRemarks);
-      const schRitNum = extractRitNumberFromText(nextRemarks);
-      if (
-        txRitNum &&
-        schRitNum &&
-        txRitNum !== schRitNum &&
-        /^PENGIRIMAN\s+BATUBARA\s+RIT\s+KE-\d+$/i.test(nextRemarks)
-      ) {
-        nextRemarks = `PENGIRIMAN BATUBARA RIT KE-${txRitNum}`;
-        dirty = true;
+        const txRitNum = extractRitNumberFromText(linkedTx.ritCategory || linkedTx.ritRemarks);
+        const schRitNum = extractRitNumberFromText(nextRemarks);
+        if (
+          txRitNum &&
+          schRitNum &&
+          txRitNum !== schRitNum &&
+          /^PENGIRIMAN\s+BATUBARA\s+RIT\s+KE-\d+$/i.test(nextRemarks)
+        ) {
+          nextRemarks = `PENGIRIMAN BATUBARA RIT KE-${txRitNum}`;
+          dirty = true;
+        }
       }
     }
 

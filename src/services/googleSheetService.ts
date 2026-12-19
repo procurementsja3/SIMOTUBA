@@ -889,7 +889,7 @@ function serializePoRow(po: PurchaseOrder): (string | number)[] {
   return [
     po.id,
     po.poNumber || '',
-    po.supplierCode || '-',
+    (po.supplierCode || '-').toUpperCase(),
     normalizeSupplierName(po.supplierName),
     po.contractDate || '',
     target,
@@ -916,7 +916,7 @@ function deserializePoRow(row: unknown[], index: number): PurchaseOrder | null {
   return {
     id,
     poNumber: poNumber || id,
-    supplierCode: strCell(row, 2, '-'),
+    supplierCode: strCell(row, 2, '-').toUpperCase(),
     supplierName: normalizeSupplierName(strCell(row, 3, 'Supplier')) || 'Supplier',
     contractDate: strCell(row, 4, new Date().toISOString().slice(0, 10)),
     targetTonnage: numCell(row, 5, 0),

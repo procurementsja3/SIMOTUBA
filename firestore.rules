@@ -162,7 +162,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'poId', 'poNumber', 'supplierName', 'etaDateTime',
           'estimatedTonnage', 'estimatedTruckCount', 'originMine', 'status',
-          'remarks', 'createdBy', 'allowedUids', 'createdAt', 'updatedAt'
+          'remarks', 'isLocked', 'lockedAt', 'createdBy', 'allowedUids', 'createdAt', 'updatedAt'
         ]) &&
         data.id == scheduleId &&
         isValidId(data.id) &&
@@ -178,6 +178,8 @@ service cloud.firestore {
           'TIMBANG_KELUAR', 'GATE_OUT', 'COMPLETED', 'REJECTED', 'OVERDUE', 'CANCELLED'
         ] &&
         (!('remarks' in data) || isOptionalStr(data.remarks, 300)) &&
+        (!('isLocked' in data) || data.isLocked is bool) &&
+        (!('lockedAt' in data) || isOptionalStr(data.lockedAt, 64)) &&
         isValidId(data.createdBy) &&
         isValidAllowedUids(data.allowedUids) &&
         data.createdAt is timestamp &&
@@ -429,7 +431,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'poNumber', 'supplierName', 'etaDateTime', 'estimatedTonnage',
-            'estimatedTruckCount', 'originMine', 'status', 'remarks', 'allowedUids', 'updatedAt'
+            'estimatedTruckCount', 'originMine', 'status', 'remarks',
+            'isLocked', 'lockedAt', 'allowedUids', 'updatedAt'
           ])) ||
           (isActiveStaff() && existing().status != 'CANCELLED' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
