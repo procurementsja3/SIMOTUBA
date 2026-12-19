@@ -46,6 +46,10 @@ import { formatStockpileLocation } from '../utils/stockpileUtils';
 import { getLocalTodayDateKey, getEffectiveScheduleStatus } from '../utils/scheduleStatusUtils';
 import { normalizeSupplierName } from '../utils/supplierUtils';
 import {
+  computeRitaseSummary,
+  computeVendorRitaseBreakdown,
+} from '../utils/ritaseBreakdownUtils';
+import {
   StockSafetyConfig,
   UsageWindowMode,
   StockChartPeriodMode,
@@ -114,6 +118,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const MIN_OUTSTANDING_PO_KG = 33000; // Minimal 33.000 Kg (33 Ton / 1 Rit) untuk dihitung ke Sisa Outstanding PO
 
   const [kpiScope, setKpiScope] = useState<'TODAY' | 'ALL'>('ALL');
+  const [isRitasePopupOpen, setIsRitasePopupOpen] = useState<boolean>(false);
   const [isActivePoDetailOpen, setIsActivePoDetailOpen] = useState<boolean>(false);
   const [activePoFilterMode, setActivePoFilterMode] = useState<'ALL' | 'ACTIVE' | 'ON_PROGRESS'>('ALL');
 
@@ -263,7 +268,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     return allCompleted.filter((t) => isSameLocalDate(t.gateOutTime || t.gateInTime, today));
   }, [allCompleted, kpiScope]);
 
-  const totalTonsToday = completedToday.reduce((acc, curr) => acc + (curr.nettoTons || 0), 0);
+  const ritaseOverview = useMemo(() => computeRitaseSummary(transactions), [transactions]);
+  const vendorRitaseBreakdown = useMemo(
+    () => computeVendorRitaseBreakdown(transactions, schedules, purchaseOrders, 'ALL'),
+    [transactions, schedules, purchaseOrders]
+  );
+  const totalVendorOnProgressRits = useMemo(
+    () => vendorRitaseBreakdown.reduce((acc, v) => acc + v.onProgressTotalRits, 0),
+    [vendorRitaseBreakdown]
+  );
 
   const totalKgRealized = useMemo(() => {
     return completedToday.reduce((acc, curr) => {
@@ -1107,21 +1120,189 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       </div>
 
       {/* Top Welcome & KPI Metric Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
-        <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
+      <div className="relative z-20 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
+        {/* KPI 1: Total Ritase Armada Diterima (sama persis sistemnya dengan Rekap Historis) */}
+        <div
+          className={`relative ${isRitasePopupOpen ? 'z-30' : 'z-10'} bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:border-sky-400 hover:border-b-sky-500 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200 cursor-pointer focus:outline-none`}
+          tabIndex={0}
+          onMouseEnter={() => setIsRitasePopupOpen(true)}
+          onMouseLeave={() => setIsRitasePopupOpen(false)}
+          onFocus={() => setIsRitasePopupOpen(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsRitasePopupOpen(false);
+            }
+          }}
+          onClick={() => setIsRitasePopupOpen((prev) => !prev)}
+        >
           <div className="flex items-center justify-between text-slate-600 text-xs font-medium mb-1">
-            <span>{kpiScope === 'TODAY' ? 'Tonase Netto Hari Ini' : 'Total Tonase Netto'}</span>
-            <Scale className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>Total Ritase Armada Diterima</span>
+            <Truck className="w-4 h-4 text-sky-600 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-2xl 2xl:text-3xl font-bold text-slate-900 font-mono-num">
-              {totalTonsToday.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            <span className="text-2xl 2xl:text-3xl font-bold text-slate-950 font-mono-num">
+              {ritaseOverview.totalTrucks.toLocaleString('id-ID')}
             </span>
-            <span className="text-xs font-semibold text-slate-600">Ton</span>
+            <span className="text-xs font-bold text-slate-600">Ritase</span>
           </div>
-          <div className="mt-2 text-[11px] text-slate-600">
-            Dari <span className="text-emerald-700 font-semibold font-mono-num">{completedToday.length}</span> armada ritase selesai
+          <div className="mt-2 text-[11px] text-slate-600 flex items-center justify-between border-t border-slate-100 pt-1.5">
+            <span>
+              {ritaseOverview.completedTrucks} Selesai · {ritaseOverview.inProgressTrucks} Proses
+            </span>
+            <span className="font-mono-num font-bold text-sky-800 whitespace-nowrap">
+              {ritaseOverview.avgTonsPerTruck.toFixed(2)} T/Rit
+            </span>
           </div>
+
+          {/* Hover Pop-up Notification: Breakdown Ritase & On Progress per Vendor */}
+          {isRitasePopupOpen && (
+            <div
+              className="absolute top-full left-0 pt-2 w-full sm:w-[440px] z-50"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-white border border-slate-300 rounded-xl shadow-2xl ring-1 ring-slate-900/10 overflow-hidden cursor-default">
+                {/* Pop-up Header */}
+                <div className="px-3.5 py-2.5 bg-sky-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-6 h-6 rounded-lg bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0">
+                      <Building2 className="w-3.5 h-3.5 text-sky-700" />
+                    </div>
+                    <div className="min-w-0">
+                      <h5 className="text-xs font-extrabold text-slate-900 leading-tight truncate">
+                        Rincian Ritase & On Progress per Vendor
+                      </h5>
+                      <p className="text-[10px] text-slate-600 leading-tight mt-0.5">
+                        Breakdown armada diterima dan sisa ritase on progress
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-md bg-white border border-sky-200 text-[10px] font-mono-num font-bold text-sky-800 shrink-0">
+                    {vendorRitaseBreakdown.length} Vendor
+                  </span>
+                </div>
+
+                {/* Vendor List */}
+                <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                  {vendorRitaseBreakdown.length === 0 ? (
+                    <div className="px-4 py-5 text-center text-xs text-slate-500">
+                      Belum ada data ritase vendor.
+                    </div>
+                  ) : (
+                    vendorRitaseBreakdown.map((vendor) => {
+                      const scheduleTotal = vendor.totalScheduledRits;
+                      const completedPct =
+                        scheduleTotal > 0
+                          ? Math.min(100, (vendor.completedRits / scheduleTotal) * 100)
+                          : 100;
+                      const inProcessPct =
+                        scheduleTotal > 0
+                          ? Math.min(100 - completedPct, (vendor.inProcessRits / scheduleTotal) * 100)
+                          : 0;
+
+                      return (
+                        <div
+                          key={vendor.vendorName}
+                          className="px-3.5 py-2.5 hover:bg-slate-50/80 transition-colors space-y-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 leading-snug break-words">
+                                {vendor.vendorName}
+                              </div>
+                              {vendor.poNumbers.length > 0 && (
+                                <div className="text-[10px] font-mono-num text-slate-500 mt-0.5">
+                                  PO: {vendor.poNumbers.join(', ')}
+                                </div>
+                              )}
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10.5px] font-mono-num font-bold border shrink-0 whitespace-nowrap ${
+                                vendor.onProgressTotalRits > 0
+                                  ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                              }`}
+                            >
+                              {vendor.onProgressTotalRits > 0
+                                ? `On Progress: ${vendor.onProgressTotalRits} Rit`
+                                : 'On Progress: 0 Rit'}
+                            </span>
+                          </div>
+
+                          {/* Numeric Detail Row */}
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10.5px]">
+                            <div className="flex flex-wrap items-center gap-2 font-mono-num">
+                              <span className="text-slate-700 font-semibold">
+                                Diterima:{' '}
+                                <strong className="text-slate-950">
+                                  {scheduleTotal > 0
+                                    ? `${vendor.totalReceivedRits}/${scheduleTotal}`
+                                    : vendor.totalReceivedRits}{' '}
+                                  Rit
+                                </strong>
+                              </span>
+                              <span className="text-emerald-700 font-semibold">
+                                Selesai: {vendor.completedRits}
+                              </span>
+                              <span
+                                className={`font-semibold ${
+                                  vendor.inProcessRits > 0 ? 'text-sky-700' : 'text-slate-500'
+                                }`}
+                              >
+                                Proses: {vendor.inProcessRits}
+                              </span>
+                              {vendor.awaitingArrivalRits > 0 && (
+                                <span className="text-amber-800 font-semibold">
+                                  Sisa Jadwal: {vendor.awaitingArrivalRits}
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono-num text-[10px] text-slate-600 font-semibold">
+                              {vendor.nettoTons.toLocaleString('id-ID', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}{' '}
+                              Ton
+                            </span>
+                          </div>
+
+                          {/* Schedule Progress Bar */}
+                          {scheduleTotal > 0 && (
+                            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
+                              <div
+                                className="h-full bg-emerald-500 transition-all duration-300"
+                                style={{ width: `${completedPct}%` }}
+                              />
+                              {inProcessPct > 0 && (
+                                <div
+                                  className="h-full bg-sky-500 transition-all duration-300"
+                                  style={{ width: `${inProcessPct}%` }}
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Pop-up Footer Summary */}
+                <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                  <span className="text-slate-600 font-medium font-mono-num">
+                    Total Diterima:{' '}
+                    <strong className="text-slate-900">{ritaseOverview.totalTrucks} Rit</strong>
+                  </span>
+                  <span
+                    className={`font-mono-num font-bold ${
+                      totalVendorOnProgressRits > 0 ? 'text-amber-800' : 'text-emerald-700'
+                    }`}
+                  >
+                    Total On Progress: {totalVendorOnProgressRits} Rit
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
