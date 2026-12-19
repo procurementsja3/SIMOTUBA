@@ -339,12 +339,33 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
             .filter(Boolean)
         )
       ).sort((a, b) => a.localeCompare(b, 'id-ID'));
-      let targetTons = 0;
 
-      poNumbersInGroup.forEach((poNo) => {
-        const foundPo = purchaseOrders.find((p) => p.poNumber === poNo);
-        if (foundPo && foundPo.targetTonnage) {
-          targetTons += foundPo.targetTonnage / 1000;
+      const matchedPeriodPos = new Map<string, PurchaseOrder>();
+      g.txs.forEach((t) => {
+        if (t.poId) {
+          const byIdMeta = poQuotaMeta.byId.get(t.poId);
+          if (byIdMeta?.po) {
+            matchedPeriodPos.set(byIdMeta.po.id, byIdMeta.po);
+            return;
+          }
+        }
+        const poNoNorm = (t.poNumber || '').trim().toUpperCase();
+        if (!poNoNorm) return;
+        const candidates = poQuotaMeta.byNumber.get(poNoNorm) || [];
+        const txSupUpper = normalizeSupplierName(t.supplierName).toUpperCase();
+        const bestMatch =
+          candidates.find(
+            (m) => txSupUpper && normalizeSupplierName(m.po.supplierName).toUpperCase() === txSupUpper
+          ) || candidates[0];
+        if (bestMatch?.po) {
+          matchedPeriodPos.set(bestMatch.po.id, bestMatch.po);
+        }
+      });
+
+      let targetTons = 0;
+      matchedPeriodPos.forEach((po) => {
+        if (po.targetTonnage) {
+          targetTons += Number(po.targetTonnage) / 1000;
         }
       });
 
@@ -550,6 +571,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
       return {
         totalTons: 0,
         totalTarget: 0,
+        totalPoCount: 0,
         totalTrucks: 0,
         completedTrucks: 0,
         inProgressTrucks: 0,
@@ -562,22 +584,25 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
     }
 
     const totalTons = Number(historicalData.reduce((acc, curr) => acc + curr.nettoTons, 0).toFixed(2));
-    // Deduplicate PO target quota across all periods so multi-week POs aren't summed multiple times
-    const uniquePoNumbers = Array.from(new Set(filteredTransactions.map((t) => t.poNumber).filter(Boolean)));
-    let uniquePoTargetTons = 0;
-    uniquePoNumbers.forEach((poNo) => {
-      const foundPo = purchaseOrders.find((p) => p.poNumber === poNo);
-      if (foundPo && foundPo.targetTonnage) {
-        uniquePoTargetTons += foundPo.targetTonnage / 1000;
-      }
-    });
+    // Sum all registered POs in the active supplier scope so Target matches Total QTY PO Keseluruhan
+    const scopedPos =
+      selectedSupplierFilter === 'ALL'
+        ? purchaseOrders
+        : purchaseOrders.filter(
+            (po) => normalizeSupplierName(po.supplierName) === selectedSupplierFilter
+          );
+    const totalPoTargetTons = scopedPos.reduce(
+      (acc, po) => acc + Math.max(0, Number(po.targetTonnage || 0)) / 1000,
+      0
+    );
     const fallbackSjTargetTons = filteredTransactions.reduce(
       (acc, curr) => acc + (curr.suratJalanWeight ? curr.suratJalanWeight / 1000 : 0),
       0
     );
     const totalTarget = Number(
-      (uniquePoTargetTons > 0 ? uniquePoTargetTons : fallbackSjTargetTons > 0 ? fallbackSjTargetTons : totalTons).toFixed(2)
+      (totalPoTargetTons > 0 ? totalPoTargetTons : fallbackSjTargetTons > 0 ? fallbackSjTargetTons : totalTons).toFixed(2)
     );
+    const totalPoCount = scopedPos.length;
     const totalTrucks = historicalData.reduce((acc, curr) => acc + curr.truckCount, 0);
     const completedTrucks = historicalData.reduce((acc, curr) => acc + curr.completedTrucks, 0);
     const inProgressTrucks = historicalData.reduce((acc, curr) => acc + curr.inProgressTrucks, 0);
@@ -605,6 +630,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
     return {
       totalTons,
       totalTarget,
+      totalPoCount,
       totalTrucks,
       completedTrucks,
       inProgressTrucks,
@@ -614,7 +640,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
       avgMoisture,
       avgShrink,
     };
-  }, [historicalData, filteredTransactions, purchaseOrders]);
+  }, [historicalData, filteredTransactions, purchaseOrders, selectedSupplierFilter]);
 
   // Breakdown ritase & pengiriman on-progress per vendor untuk pop-up hover kartu Total Ritase Armada
   const vendorRitaseBreakdown: VendorRitaseBreakdown[] = useMemo(
@@ -855,7 +881,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                 <span className="text-xs font-bold text-slate-600">Ton</span>
               </div>
               <div className="mt-2 text-[11px] text-slate-600 flex items-center justify-between border-t border-slate-100 pt-1.5">
-                <span>Target: <strong className="text-slate-900 font-mono-num font-bold">{summary.totalTarget.toLocaleString('id-ID')} Ton</strong></span>
+                <span>Target: <strong className="text-slate-900 font-mono-num font-bold">{summary.totalTarget.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Ton</strong></span>
                 <span className={`font-mono-num font-bold ${summary.achievementPct >= 95 ? 'text-emerald-700' : 'text-amber-800'}`}>
                   {summary.achievementPct.toFixed(1)}% Capaian
                 </span>
@@ -1448,7 +1474,9 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
                       TOTAL & RATA-RATA ({periodType})
                     </td>
                     <td className="py-3.5 px-3 font-mono-num font-bold whitespace-nowrap">
-                      {new Set(historicalData.flatMap((r) => r.poNumbers)).size}{' '}
+                      {summary.totalPoCount > 0
+                        ? summary.totalPoCount
+                        : new Set(historicalData.flatMap((r) => r.poNumbers)).size}{' '}
                       <span className="tfoot-muted-blue text-[10px] font-sans font-normal">PO</span>
                     </td>
                     <td className="py-3.5 px-3 text-right font-mono-num font-bold">
