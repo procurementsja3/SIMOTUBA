@@ -32,10 +32,12 @@ interface DriverContactsReportProps {
 }
 
 type PhoneFilterMode = 'ALL' | 'HAS_PHONE' | 'MISSING_PHONE';
+type ViewMode = 'UNIQUE_DRIVERS' | 'ALL_ARRIVALS';
 
 interface DriverContactRecord {
   key: string;
   driverName: string;
+  isPlaceholderName: boolean;
   primaryPhone: string;
   alternatePhones: string[];
   driverIdNumber: string;
@@ -49,11 +51,28 @@ interface DriverContactRecord {
   trips: CoalTransaction[];
 }
 
-const normalizeDriverKey = (name?: string, phone?: string): string => {
+const isPlaceholderDriverName = (raw?: string): boolean => {
+  const cleaned = (raw || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  if (!cleaned) return true;
+  if (/^[-–—_.?]+$/.test(cleaned)) return true;
+  return ['N/A', 'NA', 'NONE', 'TIDAK ADA', 'TANPA NAMA', 'DRIVER TANPA NAMA', 'UNKNOWN'].includes(
+    cleaned
+  );
+};
+
+const normalizeDriverKey = (
+  name?: string,
+  phone?: string,
+  vehiclePlate?: string,
+  txId?: string
+): string => {
   const cleanName = (name || '').trim().replace(/\s+/g, ' ').toUpperCase();
-  if (cleanName) return cleanName;
+  if (!isPlaceholderDriverName(cleanName)) return cleanName;
   const cleanPhone = (phone || '').replace(/[^0-9+]/g, '');
-  return cleanPhone ? `PHONE:${cleanPhone}` : '';
+  if (cleanPhone) return `PHONE:${cleanPhone}`;
+  const cleanPlate = (vehiclePlate || '').trim().toUpperCase();
+  if (cleanPlate) return `PLATE:${cleanPlate}`;
+  return txId ? `TX:${txId}` : '';
 };
 
 const normalizePhoneDigits = (raw?: string): string => {
@@ -96,11 +115,13 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [phoneFilter, setPhoneFilter] = useState<PhoneFilterMode>('ALL');
+  const [viewMode, setViewMode] = useState<ViewMode>('UNIQUE_DRIVERS');
   const [supplierFilter, setSupplierFilter] = useState('');
   const [expandedDriverKey, setExpandedDriverKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [editingDriver, setEditingDriver] = useState<DriverContactRecord | null>(null);
+  const [editingTxDirect, setEditingTxDirect] = useState<CoalTransaction | null>(null);
   const [editForm, setEditForm] = useState({
     driverName: '',
     driverPhone: '',
@@ -110,18 +131,21 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
 
   const PAGE_SIZE = 15;
 
-  // Aggregate unique driver contacts from Pos Security check-in / transaction records
-  const driverRecords = useMemo<DriverContactRecord[]>(() => {
-    const sortedTxs = [...transactions].sort((a, b) => {
+  // Aggregate sorted arrivals & unique driver contacts from Pos Security check-in / transaction records
+  const sortedTransactions = useMemo(() => {
+    return [...transactions].sort((a, b) => {
       const tA = new Date(a.gateInTime || a.suratJalanDate || a.createdAt || 0).getTime();
       const tB = new Date(b.gateInTime || b.suratJalanDate || b.createdAt || 0).getTime();
       return tB - tA;
     });
+  }, [transactions]);
 
+  const driverRecords = useMemo<DriverContactRecord[]>(() => {
     const map = new Map<
       string,
       {
         driverName: string;
+        isPlaceholderName: boolean;
         phones: string[];
         idNumbers: string[];
         plates: Set<string>;
@@ -134,18 +158,19 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
       }
     >();
 
-    sortedTxs.forEach((tx) => {
-      const cleanName = (tx.driverName || '').trim().replace(/\s+/g, ' ');
+    sortedTransactions.forEach((tx) => {
+      const rawName = (tx.driverName || '').trim().replace(/\s+/g, ' ');
+      const placeholderName = isPlaceholderDriverName(rawName);
+      const cleanName = placeholderName ? '' : rawName;
       const cleanPhone = normalizePhoneDigits(tx.driverPhone);
-      if (!cleanName && !cleanPhone) return;
-
-      const key = normalizeDriverKey(cleanName, cleanPhone);
+      const key = normalizeDriverKey(cleanName, cleanPhone, tx.vehiclePlate, tx.id);
       if (!key) return;
 
       let entry = map.get(key);
       if (!entry) {
         entry = {
-          driverName: cleanName || 'Driver Tanpa Nama',
+          driverName: cleanName || 'Driver Belum Bernama',
+          isPlaceholderName: !cleanName,
           phones: [],
           idNumbers: [],
           plates: new Set<string>(),
@@ -194,6 +219,7 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
       return {
         key,
         driverName: item.driverName,
+        isPlaceholderName: item.isPlaceholderName,
         primaryPhone,
         alternatePhones,
         driverIdNumber: realId,
@@ -207,7 +233,7 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
         trips: item.trips,
       };
     });
-  }, [transactions]);
+  }, [sortedTransactions]);
 
   const supplierOptions = useMemo(() => {
     const set = new Set<string>();
@@ -251,25 +277,77 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
     });
   }, [driverRecords, searchQuery, phoneFilter, supplierFilter]);
 
+  const filteredArrivals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sortedTransactions.filter((tx) => {
+      const phone = normalizePhoneDigits(tx.driverPhone);
+      if (phoneFilter === 'HAS_PHONE' && !phone) return false;
+      if (phoneFilter === 'MISSING_PHONE' && phone) return false;
+      if (supplierFilter && (tx.supplierName || '').trim() !== supplierFilter) return false;
+
+      if (q) {
+        const matchesName = (tx.driverName || '').toLowerCase().includes(q);
+        const matchesPhone = phone.toLowerCase().includes(q);
+        const matchesPlate = (tx.vehiclePlate || '').toLowerCase().includes(q);
+        const matchesTransporter = (tx.transporterName || '').toLowerCase().includes(q);
+        const matchesSupplier = (tx.supplierName || '').toLowerCase().includes(q);
+        const matchesPo = (tx.poNumber || '').toLowerCase().includes(q);
+        const matchesId = (tx.driverIdNumber || '').toLowerCase().includes(q);
+        const matchesTicket = formatDisplayTicketNumber(tx.ticketNumber).toLowerCase().includes(q);
+        if (
+          !matchesName &&
+          !matchesPhone &&
+          !matchesPlate &&
+          !matchesTransporter &&
+          !matchesSupplier &&
+          !matchesPo &&
+          !matchesId &&
+          !matchesTicket
+        ) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  }, [sortedTransactions, searchQuery, phoneFilter, supplierFilter]);
+
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, phoneFilter, supplierFilter, driverRecords.length]);
+  }, [searchQuery, phoneFilter, supplierFilter, viewMode, driverRecords.length, sortedTransactions.length]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredDrivers.length / PAGE_SIZE));
+  const activeTotalCount =
+    viewMode === 'ALL_ARRIVALS' ? filteredArrivals.length : filteredDrivers.length;
+  const totalPages = Math.max(1, Math.ceil(activeTotalCount / PAGE_SIZE));
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * PAGE_SIZE;
   const paginatedDrivers = useMemo(
     () => filteredDrivers.slice(startIndex, startIndex + PAGE_SIZE),
     [filteredDrivers, startIndex]
   );
+  const paginatedArrivals = useMemo(
+    () => filteredArrivals.slice(startIndex, startIndex + PAGE_SIZE),
+    [filteredArrivals, startIndex]
+  );
 
   const stats = useMemo(() => {
     const totalDrivers = driverRecords.length;
     const withPhone = driverRecords.filter((d) => Boolean(d.primaryPhone)).length;
     const withoutPhone = totalDrivers - withPhone;
-    const totalArrivals = driverRecords.reduce((acc, d) => acc + d.totalTrips, 0);
-    return { totalDrivers, withPhone, withoutPhone, totalArrivals };
-  }, [driverRecords]);
+    const totalArrivals = sortedTransactions.length;
+    const arrivalsWithPhone = sortedTransactions.filter((tx) =>
+      Boolean(normalizePhoneDigits(tx.driverPhone))
+    ).length;
+    const arrivalsWithoutPhone = totalArrivals - arrivalsWithPhone;
+    return {
+      totalDrivers,
+      withPhone,
+      withoutPhone,
+      totalArrivals,
+      arrivalsWithPhone,
+      arrivalsWithoutPhone,
+    };
+  }, [driverRecords, sortedTransactions]);
 
   // Rekapitulasi per Vendor (Supplier) untuk kategori Memiliki No. HP & Belum Ada No. HP (urut terbanyak)
   const vendorPhoneRanking = useMemo(() => {
@@ -342,6 +420,38 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
   };
 
   const handleExportCsv = () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (viewMode === 'ALL_ARRIVALS') {
+      const headers = [
+        'No',
+        'Tgl Masuk Posko',
+        'No. Tiket',
+        'Nama Driver',
+        'No. Handphone / WhatsApp',
+        'No. SIM / KTP',
+        'Nopol Armada',
+        'Transporter / Angkutan',
+        'Supplier Batubara',
+        'Nomor PO',
+        'Status',
+      ];
+      const rows = filteredArrivals.map((tx, idx) => [
+        idx + 1,
+        formatDisplayDateTime(tx.gateInTime || tx.suratJalanDate || tx.createdAt),
+        formatDisplayTicketNumber(tx.ticketNumber),
+        isPlaceholderDriverName(tx.driverName) ? 'Driver Belum Bernama' : tx.driverName,
+        normalizePhoneDigits(tx.driverPhone) || '-',
+        !isGeneratedPlaceholderId(tx.driverIdNumber) ? tx.driverIdNumber || '-' : '-',
+        tx.vehiclePlate || '-',
+        tx.transporterName || '-',
+        tx.supplierName || '-',
+        tx.poNumber || '-',
+        tx.status,
+      ]);
+      downloadCsvFile(`SIMOTUBA_Semua_Kedatangan_Driver_${todayStr}.csv`, headers, rows);
+      return;
+    }
+
     const headers = [
       'No',
       'Nama Driver',
@@ -370,7 +480,6 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
       formatDisplayDateTime(d.lastGateInIso),
     ]);
 
-    const todayStr = new Date().toISOString().slice(0, 10);
     downloadCsvFile(`SIMOTUBA_Rekap_Kontak_Driver_${todayStr}.csv`, headers, rows);
   };
 
@@ -383,50 +492,86 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
       year: 'numeric',
     });
 
+    const isAllArrivals = viewMode === 'ALL_ARRIVALS';
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
-    doc.text('SIMOTUBA — Rekapitulasi Kontak Driver Batubara', 14, 15);
+    doc.text(
+      isAllArrivals
+        ? 'SIMOTUBA — Daftar Semua Kedatangan Driver Pos Security'
+        : 'SIMOTUBA — Rekapitulasi Kontak Driver Batubara',
+      14,
+      15
+    );
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     doc.setTextColor(71, 85, 105);
     doc.text(
-      `Sumber: Registrasi Awal Pos Security (Gate In) · Dicetak ${todayStr} · Total ${filteredDrivers.length} Driver`,
+      isAllArrivals
+        ? `Sumber: Registrasi Awal Pos Security (Gate In) · Dicetak ${todayStr} · Total ${filteredArrivals.length} Kedatangan (Rit)`
+        : `Sumber: Registrasi Awal Pos Security (Gate In) · Dicetak ${todayStr} · Total ${filteredDrivers.length} Driver Unik (${stats.totalArrivals} Rit)`,
       14,
       21
     );
 
     autoTable(doc, {
       startY: 26,
-      head: [
-        [
-          'No',
-          'Nama Driver',
-          'No. Handphone / WA',
-          'No. SIM / KTP',
-          'Nopol Armada',
-          'Transporter',
-          'Supplier',
-          'Total Rit',
-          'Terakhir Masuk Posko',
-        ],
-      ],
-      body: filteredDrivers.map((d, idx) => [
-        String(idx + 1),
-        d.driverName,
-        d.primaryPhone
-          ? d.alternatePhones.length > 0
-            ? `${d.primaryPhone}\n(Alt: ${d.alternatePhones.join(', ')})`
-            : d.primaryPhone
-          : 'Belum terdata',
-        d.driverIdNumber || '-',
-        d.vehiclePlates.join(', ') || '-',
-        d.transporters.join(', ') || '-',
-        d.suppliers.join(', ') || '-',
-        `${d.totalTrips} Rit`,
-        formatDisplayDateTime(d.lastGateInIso),
-      ]),
+      head: isAllArrivals
+        ? [
+            [
+              'No',
+              'Tgl Masuk Posko',
+              'No. Tiket',
+              'Nama Driver',
+              'No. Handphone / WA',
+              'Nopol Armada',
+              'Transporter',
+              'Supplier / PO',
+              'Status',
+            ],
+          ]
+        : [
+            [
+              'No',
+              'Nama Driver',
+              'No. Handphone / WA',
+              'No. SIM / KTP',
+              'Nopol Armada',
+              'Transporter',
+              'Supplier',
+              'Total Rit',
+              'Terakhir Masuk Posko',
+            ],
+          ],
+      body: isAllArrivals
+        ? filteredArrivals.map((tx, idx) => [
+            String(idx + 1),
+            formatDisplayDateTime(tx.gateInTime || tx.suratJalanDate || tx.createdAt),
+            formatDisplayTicketNumber(tx.ticketNumber),
+            isPlaceholderDriverName(tx.driverName) ? 'Driver Belum Bernama' : tx.driverName,
+            normalizePhoneDigits(tx.driverPhone) || 'Belum terdata',
+            tx.vehiclePlate || '-',
+            tx.transporterName || '-',
+            `${tx.supplierName || '-'} · ${tx.poNumber || '-'}`,
+            tx.status,
+          ])
+        : filteredDrivers.map((d, idx) => [
+            String(idx + 1),
+            d.driverName,
+            d.primaryPhone
+              ? d.alternatePhones.length > 0
+                ? `${d.primaryPhone}\n(Alt: ${d.alternatePhones.join(', ')})`
+                : d.primaryPhone
+              : 'Belum terdata',
+            d.driverIdNumber || '-',
+            d.vehiclePlates.join(', ') || '-',
+            d.transporters.join(', ') || '-',
+            d.suppliers.join(', ') || '-',
+            `${d.totalTrips} Rit`,
+            formatDisplayDateTime(d.lastGateInIso),
+          ]),
       styles: {
         fontSize: 8,
         cellPadding: 2.5,
@@ -439,10 +584,14 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
         textColor: [30, 41, 59],
         fontStyle: 'bold',
       },
-      columnStyles: {
-        0: { halign: 'center', cellWidth: 10 },
-        7: { halign: 'right', cellWidth: 18 },
-      },
+      columnStyles: isAllArrivals
+        ? {
+            0: { halign: 'center', cellWidth: 10 },
+          }
+        : {
+            0: { halign: 'center', cellWidth: 10 },
+            7: { halign: 'right', cellWidth: 18 },
+          },
       didDrawPage: (data) => {
         doc.setFontSize(8);
         doc.setTextColor(100, 116, 139);
@@ -456,13 +605,20 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
     });
 
     const fileDate = new Date().toISOString().slice(0, 10);
-    doc.save(`SIMOTUBA_Kontak_Driver_${fileDate}.pdf`);
+    doc.save(
+      isAllArrivals
+        ? `SIMOTUBA_Semua_Kedatangan_Driver_${fileDate}.pdf`
+        : `SIMOTUBA_Kontak_Driver_${fileDate}.pdf`
+    );
   };
 
   const handleOpenEdit = (driver: DriverContactRecord) => {
+    setEditingTxDirect(null);
     setEditingDriver(driver);
     setEditForm({
-      driverName: driver.latestTx.driverName || driver.driverName,
+      driverName: isPlaceholderDriverName(driver.latestTx.driverName)
+        ? ''
+        : driver.latestTx.driverName || driver.driverName,
       driverPhone: driver.primaryPhone || driver.latestTx.driverPhone || '',
       driverIdNumber:
         driver.latestTx.driverIdNumber && !isGeneratedPlaceholderId(driver.latestTx.driverIdNumber)
@@ -472,9 +628,22 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
     setEditError(null);
   };
 
+  const handleOpenEditTx = (tx: CoalTransaction) => {
+    setEditingDriver(null);
+    setEditingTxDirect(tx);
+    setEditForm({
+      driverName: isPlaceholderDriverName(tx.driverName) ? '' : tx.driverName || '',
+      driverPhone: normalizePhoneDigits(tx.driverPhone),
+      driverIdNumber:
+        tx.driverIdNumber && !isGeneratedPlaceholderId(tx.driverIdNumber) ? tx.driverIdNumber : '',
+    });
+    setEditError(null);
+  };
+
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingDriver || !onUpdateTransaction) return;
+    const targetTx = editingTxDirect || editingDriver?.latestTx;
+    if (!targetTx || !onUpdateTransaction) return;
 
     const cleanName = editForm.driverName.trim();
     if (!cleanName) {
@@ -483,14 +652,15 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
     }
 
     const updatedTx: CoalTransaction = {
-      ...editingDriver.latestTx,
+      ...targetTx,
       driverName: cleanName,
       driverPhone: editForm.driverPhone.trim(),
-      driverIdNumber: editForm.driverIdNumber.trim() || editingDriver.latestTx.driverIdNumber,
+      driverIdNumber: editForm.driverIdNumber.trim() || targetTx.driverIdNumber,
     };
 
     onUpdateTransaction(updatedTx);
     setEditingDriver(null);
+    setEditingTxDirect(null);
   };
 
   return (
@@ -510,7 +680,7 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={filteredDrivers.length === 0}
+            disabled={activeTotalCount === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -520,7 +690,7 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
           <button
             type="button"
             onClick={handleExportPdf}
-            disabled={filteredDrivers.length === 0}
+            disabled={activeTotalCount === 0}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-600 text-slate-950 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5" />
@@ -533,9 +703,12 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
-          onClick={() => setPhoneFilter('ALL')}
+          onClick={() => {
+            setViewMode('UNIQUE_DRIVERS');
+            setPhoneFilter('ALL');
+          }}
           className={`text-left bg-white rounded-xl p-4 border transition-colors cursor-pointer ${
-            phoneFilter === 'ALL'
+            viewMode === 'UNIQUE_DRIVERS' && phoneFilter === 'ALL'
               ? 'border-slate-900 ring-1 ring-slate-900/15'
               : 'border-slate-300 hover:border-slate-400'
           }`}
@@ -544,7 +717,9 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
           <div className="text-2xl font-extrabold text-slate-900 font-mono-num mt-1">
             {stats.totalDrivers.toLocaleString('id-ID')}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Dari seluruh registrasi posko</div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            Nama sama digabung dari {stats.totalArrivals.toLocaleString('id-ID')} rit
+          </div>
         </button>
 
         <button
@@ -587,13 +762,27 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
           </div>
         </button>
 
-        <div className="bg-white border border-slate-300 rounded-xl p-4">
+        <button
+          type="button"
+          onClick={() =>
+            setViewMode((prev) => (prev === 'ALL_ARRIVALS' ? 'UNIQUE_DRIVERS' : 'ALL_ARRIVALS'))
+          }
+          className={`text-left rounded-xl p-4 border transition-colors cursor-pointer ${
+            viewMode === 'ALL_ARRIVALS'
+              ? 'bg-sky-50/60 border-sky-500 ring-1 ring-sky-500/25'
+              : 'bg-white border-slate-300 hover:border-sky-400'
+          }`}
+        >
           <div className="text-xs font-medium text-slate-600">Total Kedatangan Posko</div>
-          <div className="text-2xl font-extrabold text-slate-900 font-mono-num mt-1">
+          <div className="text-2xl font-extrabold text-sky-900 font-mono-num mt-1">
             {stats.totalArrivals.toLocaleString('id-ID')} Rit
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">Akumulasi seluruh driver</div>
-        </div>
+          <div className="text-[11px] text-slate-500 mt-1">
+            {viewMode === 'ALL_ARRIVALS'
+              ? 'Menampilkan semua 1 per 1 · klik untuk gabung'
+              : 'Klik untuk lihat seluruh baris kedatangan'}
+          </div>
+        </button>
       </div>
 
       {/* Rekap Vendor Klik-Filter: Memiliki No. HP vs Belum Ada No. HP (Urut Terbanyak) */}
@@ -769,14 +958,52 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <div
               role="group"
+              aria-label="Mode Tampilan Data Driver"
+              className="inline-flex items-center gap-1 p-1 bg-sky-50/80 rounded-lg border border-sky-200"
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('UNIQUE_DRIVERS')}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  viewMode === 'UNIQUE_DRIVERS'
+                    ? 'bg-white text-slate-900 shadow-xs border border-sky-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Driver Unik ({stats.totalDrivers})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('ALL_ARRIVALS')}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  viewMode === 'ALL_ARRIVALS'
+                    ? 'bg-white text-sky-900 shadow-xs border border-sky-300'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Semua Kedatangan ({stats.totalArrivals} Rit)
+              </button>
+            </div>
+
+            <div
+              role="group"
               aria-label="Filter Ketersediaan No. HP"
               className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200"
             >
               {(
                 [
-                  { id: 'ALL', label: `Semua (${stats.totalDrivers})` },
-                  { id: 'HAS_PHONE', label: `Ada No. HP (${stats.withPhone})` },
-                  { id: 'MISSING_PHONE', label: `Kosong (${stats.withoutPhone})` },
+                  {
+                    id: 'ALL',
+                    label: `Semua (${viewMode === 'ALL_ARRIVALS' ? stats.totalArrivals : stats.totalDrivers})`,
+                  },
+                  {
+                    id: 'HAS_PHONE',
+                    label: `Ada No. HP (${viewMode === 'ALL_ARRIVALS' ? stats.arrivalsWithPhone : stats.withPhone})`,
+                  },
+                  {
+                    id: 'MISSING_PHONE',
+                    label: `Kosong (${viewMode === 'ALL_ARRIVALS' ? stats.arrivalsWithoutPhone : stats.withoutPhone})`,
+                  },
                 ] as { id: PhoneFilterMode; label: string }[]
               ).map((tab) => {
                 const isActive = phoneFilter === tab.id;
@@ -812,98 +1039,97 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
 
         {/* Desktop & Tablet Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-100 border-b border-slate-300 text-slate-700 text-[11px] font-bold">
-                <th className="py-3 px-3.5 text-center w-12">No</th>
-                <th className="py-3 px-3.5 whitespace-nowrap">Nama Driver</th>
-                <th className="py-3 px-3.5 whitespace-nowrap">No. Handphone / WhatsApp</th>
-                <th className="py-3 px-3.5 whitespace-nowrap">Nopol &amp; Transporter</th>
-                <th className="py-3 px-3.5 whitespace-nowrap">Supplier / PO Terkait</th>
-                <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Rit</th>
-                <th className="py-3 px-3.5 whitespace-nowrap">Terakhir Masuk Posko</th>
-                <th className="py-3 px-3.5 text-right whitespace-nowrap">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {filteredDrivers.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="py-12 px-4 text-center">
-                    <div className="flex flex-col items-center justify-center gap-2 max-w-md mx-auto">
-                      <Users className="w-8 h-8 text-slate-400" />
-                      <p className="text-sm font-bold text-slate-800">
-                        {driverRecords.length === 0
-                          ? 'Belum Ada Data Driver Terdaftar'
-                          : 'Tidak Ada Data Kontak Driver Yang Cocok'}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {driverRecords.length === 0
-                          ? 'Data nama driver dan nomor handphone akan otomatis terkumpul di sini setelah ada input registrasi awal di Pos Security.'
-                          : 'Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh daftar kontak driver.'}
-                      </p>
-                      {isFilterActive && (
-                        <button
-                          type="button"
-                          onClick={handleResetFilters}
-                          className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors cursor-pointer"
-                        >
-                          <FilterX className="w-3.5 h-3.5" />
-                          <span>Reset Semua Filter</span>
-                        </button>
-                      )}
-                    </div>
-                  </td>
+          {viewMode === 'ALL_ARRIVALS' ? (
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-300 text-slate-700 text-[11px] font-bold">
+                  <th className="py-3 px-3.5 text-center w-12">No</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Tgl Masuk Posko</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Nama Driver</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">No. Handphone / WhatsApp</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">No. Tiket &amp; Nopol</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Transporter / Supplier</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Aksi</th>
                 </tr>
-              ) : (
-                paginatedDrivers.map((driver, idx) => {
-                  const rowNum = startIndex + idx + 1;
-                  const waDigits = driver.primaryPhone ? toWhatsAppNumber(driver.primaryPhone) : null;
-                  const isExpanded = expandedDriverKey === driver.key;
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredArrivals.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 px-4 text-center">
+                      <div className="flex flex-col items-center justify-center gap-2 max-w-md mx-auto">
+                        <Truck className="w-8 h-8 text-slate-400" />
+                        <p className="text-sm font-bold text-slate-800">
+                          {sortedTransactions.length === 0
+                            ? 'Belum Ada Data Kedatangan Pos Security'
+                            : 'Tidak Ada Data Kedatangan Yang Cocok'}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {sortedTransactions.length === 0
+                            ? 'Seluruh riwayat kedatangan armada akan tampil di sini setelah ada input di Pos Security.'
+                            : 'Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh kedatangan.'}
+                        </p>
+                        {isFilterActive && (
+                          <button
+                            type="button"
+                            onClick={handleResetFilters}
+                            className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors cursor-pointer"
+                          >
+                            <FilterX className="w-3.5 h-3.5" />
+                            <span>Reset Semua Filter</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedArrivals.map((tx, idx) => {
+                    const rowNum = startIndex + idx + 1;
+                    const phone = normalizePhoneDigits(tx.driverPhone);
+                    const waDigits = phone ? toWhatsAppNumber(phone) : null;
+                    const isUnnamed = isPlaceholderDriverName(tx.driverName);
 
-                  return (
-                    <React.Fragment key={driver.key}>
-                      <tr className="hover:bg-slate-50 transition-colors">
+                    return (
+                      <tr key={tx.id} className="hover:bg-slate-50 transition-colors">
                         <td className="py-3 px-3.5 text-center font-mono-num text-slate-500 align-top">
                           {rowNum}
                         </td>
-
+                        <td className="py-3 px-3.5 font-mono-num text-slate-700 align-top whitespace-nowrap">
+                          {formatDisplayDateTime(tx.gateInTime || tx.suratJalanDate || tx.createdAt)}
+                        </td>
                         <td className="py-3 px-3.5 align-top">
-                          <div className="font-bold text-slate-900 text-[13px]">
-                            {driver.driverName}
+                          <div
+                            className={`text-[13px] ${
+                              isUnnamed ? 'italic text-slate-400' : 'font-bold text-slate-900'
+                            }`}
+                          >
+                            {isUnnamed ? 'Driver Belum Bernama' : tx.driverName}
                           </div>
-                          {driver.driverIdNumber && !isGeneratedPlaceholderId(driver.driverIdNumber) && (
+                          {tx.driverIdNumber && !isGeneratedPlaceholderId(tx.driverIdNumber) && (
                             <div className="text-[11px] text-slate-500 font-mono-num mt-0.5">
-                              SIM/KTP: {driver.driverIdNumber}
+                              SIM/KTP: {tx.driverIdNumber}
                             </div>
                           )}
                         </td>
-
                         <td className="py-3 px-3.5 align-top whitespace-nowrap">
-                          {driver.primaryPhone ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono-num font-bold text-slate-900 text-[13px]">
-                                  {driver.primaryPhone}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyPhone(driver.key, driver.primaryPhone)}
-                                  className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-                                  title="Salin nomor handphone"
-                                  aria-label={`Salin nomor ${driver.driverName}`}
-                                >
-                                  {copiedKey === driver.key ? (
-                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                  ) : (
-                                    <Copy className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                              </div>
-                              {driver.alternatePhones.length > 0 && (
-                                <div className="text-[11px] text-slate-500 font-mono-num">
-                                  Alt: {driver.alternatePhones.join(' · ')}
-                                </div>
-                              )}
+                          {phone ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono-num font-bold text-slate-900 text-[13px]">
+                                {phone}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyPhone(`tx-${tx.id}`, phone)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                                title="Salin nomor handphone"
+                                aria-label={`Salin nomor ${tx.driverName}`}
+                              >
+                                {copiedKey === `tx-${tx.id}` ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
                             </div>
                           ) : (
                             <span className="text-xs text-slate-400 italic">
@@ -911,33 +1137,29 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
                             </span>
                           )}
                         </td>
-
+                        <td className="py-3 px-3.5 align-top whitespace-nowrap">
+                          <div className="font-mono-num font-bold text-amber-900">
+                            {formatDisplayTicketNumber(tx.ticketNumber)}
+                          </div>
+                          <div className="text-[11px] font-mono-num font-semibold text-slate-700 mt-0.5">
+                            {tx.vehiclePlate || '-'}
+                          </div>
+                        </td>
                         <td className="py-3 px-3.5 align-top">
-                          <div className="font-mono-num font-semibold text-slate-800">
-                            {driver.vehiclePlates.join(', ') || '-'}
+                          <div
+                            className="font-medium text-slate-800 max-w-[220px] truncate"
+                            title={tx.supplierName || '-'}
+                          >
+                            {tx.supplierName || '-'}
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5 max-w-[220px] truncate" title={driver.transporters.join(', ')}>
-                            {driver.transporters.join(' · ') || '-'}
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-3.5 align-top">
-                          <div className="font-medium text-slate-800 max-w-[220px] truncate" title={driver.suppliers.join(', ')}>
-                            {driver.suppliers.join(', ') || '-'}
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-mono-num mt-0.5">
-                            PO: {driver.poNumbers.join(' · ') || '-'}
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {tx.transporterName || '-'} ·{' '}
+                            <span className="font-mono-num">{tx.poNumber || '-'}</span>
                           </div>
                         </td>
-
-                        <td className="py-3 px-3.5 text-right font-mono-num font-bold text-slate-900 align-top whitespace-nowrap">
-                          {driver.totalTrips} Rit
+                        <td className="py-3 px-3.5 align-top whitespace-nowrap font-semibold text-slate-700">
+                          {tx.status}
                         </td>
-
-                        <td className="py-3 px-3.5 font-mono-num text-slate-600 align-top whitespace-nowrap">
-                          {formatDisplayDateTime(driver.lastGateInIso)}
-                        </td>
-
                         <td className="py-3 px-3.5 text-right align-top whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {waDigits && (
@@ -946,28 +1168,26 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors whitespace-nowrap shrink-0"
-                                title={`Hubungi ${driver.driverName} via WhatsApp`}
+                                title={`Hubungi ${tx.driverName} via WhatsApp`}
                               >
                                 <MessageCircle className="w-3 h-3" />
                                 <span>WA</span>
                               </a>
                             )}
-
-                            {driver.primaryPhone && (
+                            {phone && (
                               <a
-                                href={`tel:${driver.primaryPhone.replace(/[^0-9+]/g, '')}`}
+                                href={`tel:${phone.replace(/[^0-9+]/g, '')}`}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition-colors whitespace-nowrap shrink-0"
-                                title={`Telepon ${driver.driverName}`}
+                                title={`Telepon ${tx.driverName}`}
                               >
                                 <Phone className="w-3 h-3" />
                                 <span>Telp</span>
                               </a>
                             )}
-
                             {canEditTransactions && onUpdateTransaction && (
                               <button
                                 type="button"
-                                onClick={() => handleOpenEdit(driver)}
+                                onClick={() => handleOpenEditTx(tx)}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                                 title="Edit / lengkapi nama atau nomor HP driver"
                               >
@@ -975,101 +1195,281 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
                                 <span>Edit</span>
                               </button>
                             )}
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedDriverKey((prev) =>
-                                  prev === driver.key ? null : driver.key
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                              title="Lihat riwayat kedatangan driver ini"
-                            >
-                              <span>Riwayat</span>
-                              {isExpanded ? (
-                                <ChevronUp className="w-3 h-3" />
-                              ) : (
-                                <ChevronDown className="w-3 h-3" />
-                              )}
-                            </button>
                           </div>
                         </td>
                       </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 border-b border-slate-300 text-slate-700 text-[11px] font-bold">
+                  <th className="py-3 px-3.5 text-center w-12">No</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Nama Driver</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">No. Handphone / WhatsApp</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Nopol &amp; Transporter</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Supplier / PO Terkait</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Total Rit</th>
+                  <th className="py-3 px-3.5 whitespace-nowrap">Terakhir Masuk Posko</th>
+                  <th className="py-3 px-3.5 text-right whitespace-nowrap">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredDrivers.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 px-4 text-center">
+                      <div className="flex flex-col items-center justify-center gap-2 max-w-md mx-auto">
+                        <Users className="w-8 h-8 text-slate-400" />
+                        <p className="text-sm font-bold text-slate-800">
+                          {driverRecords.length === 0
+                            ? 'Belum Ada Data Driver Terdaftar'
+                            : 'Tidak Ada Data Kontak Driver Yang Cocok'}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {driverRecords.length === 0
+                            ? 'Data nama driver dan nomor handphone akan otomatis terkumpul di sini setelah ada input registrasi awal di Pos Security.'
+                            : 'Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh daftar kontak driver.'}
+                        </p>
+                        {isFilterActive && (
+                          <button
+                            type="button"
+                            onClick={handleResetFilters}
+                            className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-slate-950 transition-colors cursor-pointer"
+                          >
+                            <FilterX className="w-3.5 h-3.5" />
+                            <span>Reset Semua Filter</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  paginatedDrivers.map((driver, idx) => {
+                    const rowNum = startIndex + idx + 1;
+                    const waDigits = driver.primaryPhone ? toWhatsAppNumber(driver.primaryPhone) : null;
+                    const isExpanded = expandedDriverKey === driver.key;
 
-                      {isExpanded && (
-                        <tr className="bg-slate-50/90">
-                          <td colSpan={8} className="px-4 py-3 border-b border-slate-200">
-                            <div className="text-[11px] font-bold text-slate-700 mb-2 flex items-center gap-1.5">
-                              <Truck className="w-3.5 h-3.5 text-amber-600" />
-                              <span>
-                                Riwayat Registrasi Pos Security — {driver.driverName} ({driver.totalTrips} Kedatangan)
-                              </span>
+                    return (
+                      <React.Fragment key={driver.key}>
+                        <tr className="hover:bg-slate-50 transition-colors">
+                          <td className="py-3 px-3.5 text-center font-mono-num text-slate-500 align-top">
+                            {rowNum}
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top">
+                            <div
+                              className={`text-[13px] ${
+                                driver.isPlaceholderName
+                                  ? 'italic text-slate-400'
+                                  : 'font-bold text-slate-900'
+                              }`}
+                            >
+                              {driver.driverName}
                             </div>
-                            <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                              <table className="w-full text-left text-[11px] border-collapse">
-                                <thead>
-                                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-600">
-                                    <th className="py-2 px-3">Tgl Masuk Posko</th>
-                                    <th className="py-2 px-3">No. Tiket</th>
-                                    <th className="py-2 px-3">Nopol</th>
-                                    <th className="py-2 px-3">No. HP Tercatat</th>
-                                    <th className="py-2 px-3">Transporter</th>
-                                    <th className="py-2 px-3">Supplier / PO</th>
-                                    <th className="py-2 px-3">Status</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 font-mono-num">
-                                  {driver.trips.map((trip) => (
-                                    <tr key={trip.id} className="hover:bg-slate-50">
-                                      <td className="py-1.5 px-3 whitespace-nowrap text-slate-700">
-                                        {formatDisplayDateTime(
-                                          trip.gateInTime || trip.suratJalanDate || trip.createdAt
-                                        )}
-                                      </td>
-                                      <td className="py-1.5 px-3 whitespace-nowrap font-bold text-amber-900">
-                                        {formatDisplayTicketNumber(trip.ticketNumber)}
-                                      </td>
-                                      <td className="py-1.5 px-3 whitespace-nowrap font-semibold text-slate-900">
-                                        {trip.vehiclePlate}
-                                      </td>
-                                      <td className="py-1.5 px-3 whitespace-nowrap text-slate-800">
-                                        {normalizePhoneDigits(trip.driverPhone) || '-'}
-                                      </td>
-                                      <td className="py-1.5 px-3 font-sans text-slate-700">
-                                        {trip.transporterName || '-'}
-                                      </td>
-                                      <td className="py-1.5 px-3 font-sans text-slate-700">
-                                        {trip.supplierName} · <span className="font-mono-num">{trip.poNumber}</span>
-                                      </td>
-                                      <td className="py-1.5 px-3 whitespace-nowrap font-sans font-semibold text-slate-700">
-                                        {trip.status}
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+                            {driver.driverIdNumber && !isGeneratedPlaceholderId(driver.driverIdNumber) && (
+                              <div className="text-[11px] text-slate-500 font-mono-num mt-0.5">
+                                SIM/KTP: {driver.driverIdNumber}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top whitespace-nowrap">
+                            {driver.primaryPhone ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono-num font-bold text-slate-900 text-[13px]">
+                                    {driver.primaryPhone}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopyPhone(driver.key, driver.primaryPhone)}
+                                    className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                                    title="Salin nomor handphone"
+                                    aria-label={`Salin nomor ${driver.driverName}`}
+                                  >
+                                    {copiedKey === driver.key ? (
+                                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                    ) : (
+                                      <Copy className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                </div>
+                                {driver.alternatePhones.length > 0 && (
+                                  <div className="text-[11px] text-slate-500 font-mono-num">
+                                    Alt: {driver.alternatePhones.join(' · ')}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400 italic">
+                                Belum diisi di Posko
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top">
+                            <div className="font-mono-num font-semibold text-slate-800">
+                              {driver.vehiclePlates.join(', ') || '-'}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 max-w-[220px] truncate" title={driver.transporters.join(', ')}>
+                              {driver.transporters.join(' · ') || '-'}
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3.5 align-top">
+                            <div className="font-medium text-slate-800 max-w-[220px] truncate" title={driver.suppliers.join(', ')}>
+                              {driver.suppliers.join(', ') || '-'}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono-num mt-0.5">
+                              PO: {driver.poNumbers.join(' · ') || '-'}
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3.5 text-right font-mono-num font-bold text-slate-900 align-top whitespace-nowrap">
+                            {driver.totalTrips} Rit
+                          </td>
+
+                          <td className="py-3 px-3.5 font-mono-num text-slate-600 align-top whitespace-nowrap">
+                            {formatDisplayDateTime(driver.lastGateInIso)}
+                          </td>
+
+                          <td className="py-3 px-3.5 text-right align-top whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {waDigits && (
+                                <a
+                                  href={`https://wa.me/${waDigits}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors whitespace-nowrap shrink-0"
+                                  title={`Hubungi ${driver.driverName} via WhatsApp`}
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  <span>WA</span>
+                                </a>
+                              )}
+
+                              {driver.primaryPhone && (
+                                <a
+                                  href={`tel:${driver.primaryPhone.replace(/[^0-9+]/g, '')}`}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 transition-colors whitespace-nowrap shrink-0"
+                                  title={`Telepon ${driver.driverName}`}
+                                >
+                                  <Phone className="w-3 h-3" />
+                                  <span>Telp</span>
+                                </a>
+                              )}
+
+                              {canEditTransactions && onUpdateTransaction && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEdit(driver)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                  title="Edit / lengkapi nama atau nomor HP driver"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedDriverKey((prev) =>
+                                    prev === driver.key ? null : driver.key
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                title="Lihat riwayat kedatangan driver ini"
+                              >
+                                <span>Riwayat</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
                             </div>
                           </td>
                         </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+
+                        {isExpanded && (
+                          <tr className="bg-slate-50/90">
+                            <td colSpan={8} className="px-4 py-3 border-b border-slate-200">
+                              <div className="text-[11px] font-bold text-slate-700 mb-2 flex items-center gap-1.5">
+                                <Truck className="w-3.5 h-3.5 text-amber-600" />
+                                <span>
+                                  Riwayat Registrasi Pos Security — {driver.driverName} ({driver.totalTrips} Kedatangan)
+                                </span>
+                              </div>
+                              <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                                <table className="w-full text-left text-[11px] border-collapse">
+                                  <thead>
+                                    <tr className="bg-slate-100 border-b border-slate-200 text-slate-600">
+                                      <th className="py-2 px-3">Tgl Masuk Posko</th>
+                                      <th className="py-2 px-3">No. Tiket</th>
+                                      <th className="py-2 px-3">Nopol</th>
+                                      <th className="py-2 px-3">No. HP Tercatat</th>
+                                      <th className="py-2 px-3">Transporter</th>
+                                      <th className="py-2 px-3">Supplier / PO</th>
+                                      <th className="py-2 px-3">Status</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 font-mono-num">
+                                    {driver.trips.map((trip) => (
+                                      <tr key={trip.id} className="hover:bg-slate-50">
+                                        <td className="py-1.5 px-3 whitespace-nowrap text-slate-700">
+                                          {formatDisplayDateTime(
+                                            trip.gateInTime || trip.suratJalanDate || trip.createdAt
+                                          )}
+                                        </td>
+                                        <td className="py-1.5 px-3 whitespace-nowrap font-bold text-amber-900">
+                                          {formatDisplayTicketNumber(trip.ticketNumber)}
+                                        </td>
+                                        <td className="py-1.5 px-3 whitespace-nowrap font-semibold text-slate-900">
+                                          {trip.vehiclePlate}
+                                        </td>
+                                        <td className="py-1.5 px-3 whitespace-nowrap text-slate-800">
+                                          {normalizePhoneDigits(trip.driverPhone) || '-'}
+                                        </td>
+                                        <td className="py-1.5 px-3 font-sans text-slate-700">
+                                          {trip.transporterName || '-'}
+                                        </td>
+                                        <td className="py-1.5 px-3 font-sans text-slate-700">
+                                          {trip.supplierName} · <span className="font-mono-num">{trip.poNumber}</span>
+                                        </td>
+                                        <td className="py-1.5 px-3 whitespace-nowrap font-sans font-semibold text-slate-700">
+                                          {trip.status}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
 
         {/* Pagination Footer */}
-        {filteredDrivers.length > 0 && (
+        {activeTotalCount > 0 && (
           <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
             <div className="font-mono-num">
               Menampilkan{' '}
               <strong className="text-slate-900">
-                {startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, filteredDrivers.length)}
+                {startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, activeTotalCount)}
               </strong>{' '}
-              dari <strong className="text-slate-900">{filteredDrivers.length}</strong> driver
+              dari <strong className="text-slate-900">{activeTotalCount}</strong>{' '}
+              {viewMode === 'ALL_ARRIVALS' ? 'kedatangan (rit)' : 'driver unik'}
             </div>
 
             {totalPages > 1 && (
@@ -1102,10 +1502,16 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
       </div>
 
       {/* Edit Driver Contact Modal */}
-      {editingDriver && (
+      {(editingDriver || editingTxDirect) && (() => {
+        const modalTx = editingTxDirect || editingDriver!.latestTx;
+        const closeModal = () => {
+          setEditingDriver(null);
+          setEditingTxDirect(null);
+        };
+        return (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
-          onClick={() => setEditingDriver(null)}
+          onClick={closeModal}
         >
           <div
             role="dialog"
@@ -1120,12 +1526,12 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
                   Edit Kontak Driver
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5 font-mono-num">
-                  Tiket terbaru: {formatDisplayTicketNumber(editingDriver.latestTx.ticketNumber)} · {editingDriver.latestTx.vehiclePlate}
+                  Tiket: {formatDisplayTicketNumber(modalTx.ticketNumber)} · {modalTx.vehiclePlate}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setEditingDriver(null)}
+                onClick={closeModal}
                 className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 cursor-pointer"
                 aria-label="Tutup modal"
               >
@@ -1184,7 +1590,7 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setEditingDriver(null)}
+                  onClick={closeModal}
                   className="px-4 py-2 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
                 >
                   Batal
@@ -1200,7 +1606,8 @@ export const DriverContactsReport: React.FC<DriverContactsReportProps> = ({
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

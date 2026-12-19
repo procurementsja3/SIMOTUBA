@@ -666,7 +666,49 @@ async function startServer() {
     }
   });
 
-  if (!isProduction) {
+  const distDir = path.resolve(__dirname, 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+
+  const getLatestSourceMtimeMs = (dirPath: string): number => {
+    let latest = 0;
+    try {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          latest = Math.max(latest, getLatestSourceMtimeMs(fullPath));
+        } else if (entry.isFile()) {
+          latest = Math.max(latest, fs.statSync(fullPath).mtimeMs);
+        }
+      }
+    } catch {
+      return 0;
+    }
+    return latest;
+  };
+
+  const isDistUpToDate = (): boolean => {
+    try {
+      if (!fs.existsSync(distIndexPath)) return false;
+      const distMtime = fs.statSync(distIndexPath).mtimeMs;
+      const rootHtmlPath = path.resolve(__dirname, 'index.html');
+      const viteConfigPath = path.resolve(__dirname, 'vite.config.ts');
+      let latestSourceMtime = getLatestSourceMtimeMs(path.resolve(__dirname, 'src'));
+      if (fs.existsSync(rootHtmlPath)) {
+        latestSourceMtime = Math.max(latestSourceMtime, fs.statSync(rootHtmlPath).mtimeMs);
+      }
+      if (fs.existsSync(viteConfigPath)) {
+        latestSourceMtime = Math.max(latestSourceMtime, fs.statSync(viteConfigPath).mtimeMs);
+      }
+      return distMtime >= latestSourceMtime;
+    } catch {
+      return false;
+    }
+  };
+
+  const serveBundledDist = isProduction || isDistUpToDate();
+
+  if (!serveBundledDist) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -674,10 +716,24 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.endsWith('/index.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (normalized.includes('/assets/') && !normalized.includes('/assets/aistudio/')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(distIndexPath);
     });
   }
 
