@@ -21,7 +21,7 @@ window.addEventListener('vite:preloadError', (event) => {
   try {
     const now = Date.now();
     const lastTry = Number(sessionStorage.getItem(PRELOAD_RETRY_KEY) || '0');
-    if (now - lastTry < 20000) return;
+    if (now - lastTry < 60000) return;
     sessionStorage.setItem(PRELOAD_RETRY_KEY, String(now));
   } catch {
     // Ignore sessionStorage errors

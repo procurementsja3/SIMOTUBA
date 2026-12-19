@@ -322,9 +322,20 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
     ws.send(JSON.stringify(evt));
   };
 
-  // Real-time WebSocket connection + initial REST hydration + auto-reconnect
+  // Real-time WebSocket connection + initial REST hydration + bounded auto-reconnect
+  const wsConnectTriggerRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     let isUnmounted = false;
+    let hasBackendSupport = false;
+    const MAX_WS_RECONNECT_ATTEMPTS = 5;
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+    };
 
     const hydrateViaRest = async (): Promise<boolean> => {
       try {
@@ -358,7 +369,14 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
     };
 
     const connectWebSocket = () => {
-      if (isUnmounted) return;
+      if (isUnmounted || !hasBackendSupport) return;
+      if (document.visibilityState === 'hidden') return;
+      const existing = wsRef.current;
+      if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+
+      clearReconnectTimer();
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws/pic-chat`;
 
@@ -411,22 +429,46 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
         };
 
         ws.onclose = () => {
+          if (wsRef.current === ws) {
+            wsRef.current = null;
+          }
           if (isUnmounted) return;
-          wsRef.current = null;
-          const delay = Math.min(10000, 1200 * Math.pow(1.6, reconnectAttemptRef.current));
+          if (document.visibilityState === 'hidden') return;
+          if (reconnectAttemptRef.current >= MAX_WS_RECONNECT_ATTEMPTS) return;
+
+          const delay = Math.min(60000, 2500 * Math.pow(2, reconnectAttemptRef.current));
           reconnectAttemptRef.current += 1;
+          clearReconnectTimer();
           reconnectTimerRef.current = window.setTimeout(connectWebSocket, delay);
         };
 
         ws.onerror = () => {
-          ws.close();
+          // Let browser transition to onclose cleanly without double closing
         };
       } catch {
         // Fallback already handled via REST
       }
     };
 
+    wsConnectTriggerRef.current = () => {
+      if (!isUnmounted && hasBackendSupport) {
+        reconnectAttemptRef.current = 0;
+        connectWebSocket();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        clearReconnectTimer();
+      } else if (hasBackendSupport && !isUnmounted) {
+        connectWebSocket();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     void hydrateViaRest().then((hasBackend) => {
+      hasBackendSupport = hasBackend;
       if (!isUnmounted && hasBackend) {
         connectWebSocket();
       }
@@ -434,15 +476,21 @@ export const OperationalPicChatWidget: React.FC<OperationalPicChatWidgetProps> =
 
     return () => {
       isUnmounted = true;
-      if (reconnectTimerRef.current !== null) {
-        window.clearTimeout(reconnectTimerRef.current);
-      }
+      wsConnectTriggerRef.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      clearReconnectTimer();
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
     };
   }, [clientId]);
+
+  useEffect(() => {
+    if (isOpen) {
+      wsConnectTriggerRef.current?.();
+    }
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen && activeChannelId) {

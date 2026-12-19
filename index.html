@@ -21,7 +21,7 @@
     <script>
       (function () {
         var RETRY_KEY = 'simotuba_boot_retry_ts';
-        var RETRY_COOLDOWN_MS = 20000;
+        var RETRY_COOLDOWN_MS = 60000;
         window.__SIMOTUBA_BOOTED__ = false;
 
         function clearStaleCachesAndReload(forceReload) {
@@ -86,7 +86,7 @@
                 '<h1 style="margin:0 0 8px;font-size:18px;font-weight:700;color:#0f172a">Gagal Memuat Halaman SIMOTUBA</h1>' +
                 '<p style="margin:0 0 16px;font-size:13px;line-height:1.5;color:#475569">Berkas modul aplikasi tidak berhasil dimuat atau versi lama masih tersimpan di cache browser.</p>' +
                 (safeDetail
-                  ? '<div style="margin:0 0 16px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-family:monospace;font-size:11px;color:#334155;text-align:left;word-break:break-word">' + safeDetail + '</div>'
+                  ? '<div style="margin:0 0 16px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-family:monospace;font-size:11px;color:#334155;text-align:left;word-break:break-word;white-space:pre-wrap">' + safeDetail + '</div>'
                   : '') +
                 '<button type="button" onclick="window.__SIMOTUBA_RECOVER__()" style="width:100%;padding:10px 16px;border:none;border-radius:12px;background:#f59e0b;color:#000000;font-weight:700;font-size:13px;cursor:pointer">Muat Ulang Halaman</button>' +
               '</div>' +
@@ -115,6 +115,27 @@
                 return;
               }
               if (target.tagName === 'LINK' && target.rel !== 'stylesheet' && target.rel !== 'modulepreload') {
+                return;
+              }
+              if (src.indexOf('/src/main.tsx') !== -1) {
+                var isGitHubPages = (window.location.hostname || '').indexOf('github.io') !== -1;
+                showBootFallback(
+                  isGitHubPages
+                    ? 'GitHub Pages masih menyajikan file mentah (index.html berisi /src/main.tsx), bukan hasil build (dist). ' +
+                      'Buka Settings -> Pages -> Source lalu pilih "GitHub Actions", kemudian jalankan ulang workflow "Deploy SIMOTUBA to GitHub Pages" di tab Actions.\n\nAset gagal dimuat: ' + src
+                    : 'Server pratinjau sedang membatasi permintaan sementara (Rate exceeded) atau koneksi terputus saat memuat aplikasi. Tutup tab pratinjau ganda, tunggu 1-2 menit, lalu tekan tombol Muat Ulang Halaman.\n\nAset gagal dimuat: ' + src
+                );
+                return;
+              }
+              var isDevModule =
+                src.indexOf('/src/') !== -1 ||
+                src.indexOf('/@vite/') !== -1 ||
+                src.indexOf('/@fs/') !== -1 ||
+                src.indexOf('/node_modules/') !== -1;
+              if (isDevModule) {
+                showBootFallback(
+                  'Server pratinjau sedang membatasi permintaan sementara saat memuat modul. Tunggu sebentar lalu tekan tombol Muat Ulang Halaman.\n\nModul gagal dimuat: ' + src
+                );
                 return;
               }
               if (!clearStaleCachesAndReload(false)) {

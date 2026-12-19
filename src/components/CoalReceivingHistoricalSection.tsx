@@ -974,7 +974,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
       ) : (
         <>
           {/* Summary KPI Cards: Tonase Netto and Ritase Armada */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="relative z-20 grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* KPI 1: Total Tonase */}
             <div className="bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200">
               <div className="flex items-center justify-between text-slate-600 text-xs mb-1 font-medium">
@@ -997,7 +997,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
 
             {/* KPI 2: Total Ritase & Rata-rata Muatan (with Vendor On-Progress Hover Pop-up) */}
             <div
-              className="relative bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:border-sky-400 hover:border-b-sky-500 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200 cursor-pointer focus:outline-none"
+              className={`relative ${isRitasePopupOpen ? 'z-30' : 'z-10'} bg-gradient-to-b from-white via-white to-slate-50/90 border border-slate-300/90 border-b-[4px] border-b-slate-300 rounded-xl p-4 shadow-[0_10px_22px_-6px_rgba(15,23,42,0.16),0_4px_8px_-2px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.95)] hover:-translate-y-0.5 hover:border-sky-400 hover:border-b-sky-500 hover:shadow-[0_14px_26px_-6px_rgba(15,23,42,0.2),0_6px_10px_-3px_rgba(15,23,42,0.1),inset_0_1px_0_rgba(255,255,255,1)] transition-all duration-200 cursor-pointer focus:outline-none`}
               tabIndex={0}
               onMouseEnter={() => setIsRitasePopupOpen(true)}
               onMouseLeave={() => setIsRitasePopupOpen(false)}
@@ -1029,7 +1029,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
               {/* Hover Pop-up Notification: Breakdown Ritase & On Progress per Vendor */}
               {isRitasePopupOpen && (
                 <div
-                  className="absolute top-full right-0 pt-2 w-full sm:w-[440px] z-40"
+                  className="absolute top-full right-0 pt-2 w-full sm:w-[440px] z-50"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="bg-white border border-slate-300 rounded-xl shadow-2xl ring-1 ring-slate-900/10 overflow-hidden cursor-default">
@@ -1179,7 +1179,7 @@ export const CoalReceivingHistoricalSection: React.FC<CoalReceivingHistoricalSec
           </div>
 
           {/* Visual Histogram Chart (Bar Chart of Volume vs Target) */}
-          <div className="bg-white border border-slate-300 rounded-xl p-5 shadow-xs space-y-3">
+          <div className="relative z-0 bg-white border border-slate-300 rounded-xl p-5 shadow-xs space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-amber-600" />
